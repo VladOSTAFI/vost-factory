@@ -1,0 +1,103 @@
+import { randomBytes } from "node:crypto";
+import { mkdir, open, readFile, rename, stat, unlink, link } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { blocked } from "./errors.js";
+import type { Project } from "./paths.js";
+
+export function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export type LockOpts = { timeoutMs?: number; pollMs?: number };
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Content of a lock file: the holder's pid on the first line, or null when unreadable or not yet written. */
+async function holderPid(file: string): Promise<number | null> {
+  const text = await readFile(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text.trim(), 10);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
+/** Removes a lock whose holder is gone, without ever deleting a lock somebody else just took. */
+async function breakStale(file: string, observed: number | null): Promise<void> {
+  const moved = `${file}.stale-${process.pid}-${randomBytes(4).toString("hex")}`;
+  try {
+    await rename(file, moved);
+  } catch {
+    return; // somebody else already removed it
+  }
+  const pid = await holderPid(moved);
+  if (pid !== observed && pid !== null && isPidAlive(pid)) {
+    // we moved a live lock that replaced the stale one; put it back if the slot is still free
+    await link(moved, file).catch(() => {});
+  }
+  await unlink(moved).catch(() => {});
+}
+
+async function tryAcquire(file: string): Promise<boolean> {
+  try {
+    const fh = await open(file, "wx");
+    await fh.writeFile(`${process.pid}\n`);
+    await fh.close();
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
+  }
+}
+
+/**
+ * Runs `fn` while holding an exclusive lock file (O_EXCL). A lock whose pid is no
+ * longer running is stale and is taken over. Waits up to `timeoutMs`.
+ */
+export async function withLock<T>(file: string, fn: () => Promise<T>, opts: LockOpts = {}): Promise<T> {
+  const { timeoutMs = 10_000, pollMs = 25 } = opts;
+  await mkdir(dirname(file), { recursive: true });
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await tryAcquire(file)) break;
+    const pid = await holderPid(file);
+    if (pid === null) {
+      // empty file: its writer is mid-write, or crashed before writing
+      const age = await stat(file).then((s) => Date.now() - s.mtimeMs, () => 0);
+      if (age > 5_000) await breakStale(file, null);
+    } else if (!isPidAlive(pid)) {
+      await breakStale(file, pid);
+      continue;
+    }
+    if (Date.now() >= deadline) {
+      throw blocked(`could not take lock ${file}: held by pid ${pid ?? "unknown"}`);
+    }
+    await sleep(pollMs);
+  }
+  try {
+    return await fn();
+  } finally {
+    await unlink(file).catch(() => {});
+  }
+}
+
+/** `.vost/runner.lock`: written by `/vost:run` (Phase 5); read by the protection hook. */
+export type RunnerLock = { pid: number; sessionId: string; startedAt: string };
+
+export const runnerLockPath = (project: Project) => join(project.vostDir, "runner.lock");
+
+/** Returns the runner lock if present, well-formed and its process is still running. */
+export async function readRunnerLock(project: Project): Promise<RunnerLock | null> {
+  try {
+    const raw: unknown = JSON.parse(await readFile(runnerLockPath(project), "utf8"));
+    if (typeof raw !== "object" || raw === null) return null;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.pid !== "number" || typeof r.sessionId !== "string" || typeof r.startedAt !== "string") return null;
+    if (!isPidAlive(r.pid)) return null;
+    return { pid: r.pid, sessionId: r.sessionId, startedAt: r.startedAt };
+  } catch {
+    return null;
+  }
+}

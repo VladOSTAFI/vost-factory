@@ -1,0 +1,16 @@
+{
+  "description": "vost protection: denies model-run `vost approve`, and publishing commands in factory sessions",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vost\" hook pre-tool-use"
+          }
+        ]
+      }
+    ]
+  }
+}

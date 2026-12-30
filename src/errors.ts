@@ -11,6 +11,14 @@ export class VostError extends Error {
   }
 }
 
+/** A rule said no (exit 3). Thrown by pure logic such as `transition`. */
+export class Refused extends VostError {
+  constructor(message: string) {
+    super(message, EXIT.refused);
+    this.name = "Refused";
+  }
+}
+
 export const usageError = (m: string) => new VostError(m, EXIT.usage);
-export const refused = (m: string) => new VostError(m, EXIT.refused);
+export const refused = (m: string) => new Refused(m);
 export const blocked = (m: string) => new VostError(m, EXIT.blocked);

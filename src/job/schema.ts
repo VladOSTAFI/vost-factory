@@ -1,0 +1,75 @@
+import { z } from "zod";
+
+export const STATES = [
+  "design",
+  "design_review",
+  "plan",
+  "plan_review",
+  "queued",
+  "building",
+  "reviewing",
+  "publishing",
+  "pr_review",
+  "done",
+  "blocked",
+  "cancelled",
+] as const;
+export type State = (typeof STATES)[number];
+
+const Sha = z.string().regex(/^[0-9a-f]{64}$/, "must be a lowercase SHA-256 hex digest");
+
+export const SourceSchema = z.strictObject({
+  type: z.enum(["file", "text", "linear"]),
+  ref: z.string(),
+  ticket: z.string().min(1).optional(),
+  sha256: Sha,
+});
+export type Source = z.output<typeof SourceSchema>;
+
+export const ApprovalSchema = z.strictObject({ sha256: Sha, at: z.string() });
+export type Approval = z.output<typeof ApprovalSchema>;
+
+export const SliceSchema = z.strictObject({
+  n: z.number().int().min(1),
+  title: z.string(),
+  branch: z.string().min(1),
+  worktree: z.string(),
+  parentCommit: z.string().nullable().default(null),
+  headCommit: z.string().nullable().default(null),
+  state: z.enum(["pending", "building", "gating", "passed", "merged", "stale"]).default("pending"),
+  attempt: z.number().int().min(0).default(0),
+  gate: z
+    .strictObject({
+      verdict: z.enum(["pass", "fail"]),
+      commit: z.string(),
+      parent: z.string(),
+      configSha256: z.string(),
+    })
+    .nullable()
+    .default(null),
+  pr: z.strictObject({ number: z.number().int(), url: z.string() }).nullable().default(null),
+});
+export type Slice = z.output<typeof SliceSchema>;
+
+export const JobSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  id: z.string().regex(/^\d{3,}-[a-z0-9]+(-[a-z0-9]+)*$/),
+  title: z.string().min(1),
+  source: SourceSchema,
+  base: z.string().min(1),
+  state: z.enum(STATES),
+  resumeState: z.enum(STATES).nullable().default(null),
+  approvals: z
+    .strictObject({ design: ApprovalSchema.nullable().default(null), plan: ApprovalSchema.nullable().default(null) })
+    .default({ design: null, plan: null }),
+  /** Protected files approved by the user, each bound to the exact content hash. */
+  allowedProtected: z.array(z.strictObject({ path: z.string(), sha256: Sha })).default([]),
+  round: z.number().int().min(0).default(0),
+  slices: z.array(SliceSchema).default([]),
+  costUsd: z.number().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Job = z.output<typeof JobSchema>;
+
+export const JOB_ID = /^\d{3,}-[a-z0-9]+(-[a-z0-9]+)*$/;

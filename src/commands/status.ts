@@ -1,0 +1,61 @@
+import type { Command } from "../cli.js";
+import { approvalsValid } from "../job/approvals.js";
+import type { Job } from "../job/schema.js";
+import { listJobs, resolveJob } from "../job/store.js";
+import { findProject } from "../paths.js";
+import { refFrom } from "./common.js";
+
+/** What the job needs from you, or an empty string. */
+export function waitingFor(job: Job): string {
+  switch (job.state) {
+    case "design_review":
+      return "approve the design (/vost:approve) or send it back (/vost:revise)";
+    case "plan_review":
+      return "approve the plan (/vost:approve) or send it back (/vost:revise)";
+    case "blocked":
+      return "answer the question in blocked.md (/vost:answer)";
+    case "pr_review":
+      return "review the PRs, then merge or send feedback";
+    default:
+      return "";
+  }
+}
+
+/** Prints to stdout: the /vost:status skill injects this output. */
+export const statusCommand: Command = {
+  usage: "[id]   show job states and what is waiting for you",
+  async run(args, ctx) {
+    const ref = await refFrom(args, ctx);
+    const project = await findProject(ctx.cwd);
+    if (ref !== "") {
+      const job = await resolveJob(project, ref);
+      const valid = await approvalsValid(job, project);
+      if (ctx.json) {
+        ctx.out(`${JSON.stringify({ ...job, approvalsValid: valid, waitingFor: waitingFor(job) || null }, null, 2)}\n`);
+        return 0;
+      }
+      ctx.out(`${job.id}  ${job.state}${job.resumeState ? ` (was ${job.resumeState})` : ""}\n${job.title}\n`);
+      ctx.out(`approvals: design ${valid.design ? "valid" : "no"}, plan ${valid.plan ? "valid" : "no"}\n`);
+      for (const s of job.slices) {
+        ctx.out(`slice ${s.n}  ${s.state.padEnd(8)} ${s.branch}${s.pr ? `  ${s.pr.url}` : ""}\n`);
+      }
+      const w = waitingFor(job);
+      if (w) ctx.out(`waiting for you: ${w}\n`);
+      return 0;
+    }
+    const jobs = await listJobs(project);
+    if (ctx.json) {
+      ctx.out(`${JSON.stringify(jobs.map((j) => ({ id: j.id, title: j.title, state: j.state, waitingFor: waitingFor(j) || null })), null, 2)}\n`);
+      return 0;
+    }
+    if (jobs.length === 0) {
+      ctx.out("No jobs yet.\n");
+      return 0;
+    }
+    for (const j of jobs) {
+      const w = waitingFor(j);
+      ctx.out(`${j.id.padEnd(28)} ${j.state.padEnd(14)} ${j.title}${w ? `\n${" ".repeat(44)}-> ${w}` : ""}\n`);
+    }
+    return 0;
+  },
+};

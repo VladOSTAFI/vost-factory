@@ -14,8 +14,14 @@ var VostError = class extends Error {
   }
   exitCode;
 };
+var Refused = class extends VostError {
+  constructor(message) {
+    super(message, EXIT.refused);
+    this.name = "Refused";
+  }
+};
 var usageError = (m) => new VostError(m, EXIT.usage);
-var refused = (m) => new VostError(m, EXIT.refused);
+var refused = (m) => new Refused(m);
 var blocked = (m) => new VostError(m, EXIT.blocked);
 
 // src/exec.ts
@@ -20131,10 +20137,923 @@ var initCommand = {
   }
 };
 
+// src/commands/answer.ts
+import { appendFile as appendFile3 } from "node:fs/promises";
+import { join as join7 } from "node:path";
+
+// src/job/store.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+import { appendFile as appendFile2, mkdir as mkdir3, readdir, readFile as readFile5, rename as rename2, rm, writeFile as writeFile2 } from "node:fs/promises";
+import { join as join6 } from "node:path";
+
+// src/lock.ts
+import { randomBytes } from "node:crypto";
+import { mkdir as mkdir2, open as open2, readFile as readFile4, rename, stat, unlink, link } from "node:fs/promises";
+import { dirname as dirname2, join as join5 } from "node:path";
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function holderPid(file2) {
+  const text = await readFile4(file2, "utf8").catch(() => "");
+  const pid = Number.parseInt(text.trim(), 10);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+async function breakStale(file2, observed) {
+  const moved = `${file2}.stale-${process.pid}-${randomBytes(4).toString("hex")}`;
+  try {
+    await rename(file2, moved);
+  } catch {
+    return;
+  }
+  const pid = await holderPid(moved);
+  if (pid !== observed && pid !== null && isPidAlive(pid)) {
+    await link(moved, file2).catch(() => {
+    });
+  }
+  await unlink(moved).catch(() => {
+  });
+}
+async function tryAcquire(file2) {
+  try {
+    const fh = await open2(file2, "wx");
+    await fh.writeFile(`${process.pid}
+`);
+    await fh.close();
+    return true;
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    throw e;
+  }
+}
+async function withLock(file2, fn, opts = {}) {
+  const { timeoutMs = 1e4, pollMs = 25 } = opts;
+  await mkdir2(dirname2(file2), { recursive: true });
+  const deadline = Date.now() + timeoutMs;
+  for (; ; ) {
+    if (await tryAcquire(file2)) break;
+    const pid = await holderPid(file2);
+    if (pid === null) {
+      const age = await stat(file2).then((s) => Date.now() - s.mtimeMs, () => 0);
+      if (age > 5e3) await breakStale(file2, null);
+    } else if (!isPidAlive(pid)) {
+      await breakStale(file2, pid);
+      continue;
+    }
+    if (Date.now() >= deadline) {
+      throw blocked(`could not take lock ${file2}: held by pid ${pid ?? "unknown"}`);
+    }
+    await sleep(pollMs);
+  }
+  try {
+    return await fn();
+  } finally {
+    await unlink(file2).catch(() => {
+    });
+  }
+}
+var runnerLockPath = (project) => join5(project.vostDir, "runner.lock");
+async function readRunnerLock(project) {
+  try {
+    const raw = JSON.parse(await readFile4(runnerLockPath(project), "utf8"));
+    if (typeof raw !== "object" || raw === null) return null;
+    const r = raw;
+    if (typeof r.pid !== "number" || typeof r.sessionId !== "string" || typeof r.startedAt !== "string") return null;
+    if (!isPidAlive(r.pid)) return null;
+    return { pid: r.pid, sessionId: r.sessionId, startedAt: r.startedAt };
+  } catch {
+    return null;
+  }
+}
+
+// src/job/schema.ts
+var STATES = [
+  "design",
+  "design_review",
+  "plan",
+  "plan_review",
+  "queued",
+  "building",
+  "reviewing",
+  "publishing",
+  "pr_review",
+  "done",
+  "blocked",
+  "cancelled"
+];
+var Sha = external_exports.string().regex(/^[0-9a-f]{64}$/, "must be a lowercase SHA-256 hex digest");
+var SourceSchema = external_exports.strictObject({
+  type: external_exports.enum(["file", "text", "linear"]),
+  ref: external_exports.string(),
+  ticket: external_exports.string().min(1).optional(),
+  sha256: Sha
+});
+var ApprovalSchema = external_exports.strictObject({ sha256: Sha, at: external_exports.string() });
+var SliceSchema = external_exports.strictObject({
+  n: external_exports.number().int().min(1),
+  title: external_exports.string(),
+  branch: external_exports.string().min(1),
+  worktree: external_exports.string(),
+  parentCommit: external_exports.string().nullable().default(null),
+  headCommit: external_exports.string().nullable().default(null),
+  state: external_exports.enum(["pending", "building", "gating", "passed", "merged", "stale"]).default("pending"),
+  attempt: external_exports.number().int().min(0).default(0),
+  gate: external_exports.strictObject({
+    verdict: external_exports.enum(["pass", "fail"]),
+    commit: external_exports.string(),
+    parent: external_exports.string(),
+    configSha256: external_exports.string()
+  }).nullable().default(null),
+  pr: external_exports.strictObject({ number: external_exports.number().int(), url: external_exports.string() }).nullable().default(null)
+});
+var JobSchema = external_exports.strictObject({
+  schemaVersion: external_exports.literal(1),
+  id: external_exports.string().regex(/^\d{3,}-[a-z0-9]+(-[a-z0-9]+)*$/),
+  title: external_exports.string().min(1),
+  source: SourceSchema,
+  base: external_exports.string().min(1),
+  state: external_exports.enum(STATES),
+  resumeState: external_exports.enum(STATES).nullable().default(null),
+  approvals: external_exports.strictObject({ design: ApprovalSchema.nullable().default(null), plan: ApprovalSchema.nullable().default(null) }).default({ design: null, plan: null }),
+  /** Protected files approved by the user, each bound to the exact content hash. */
+  allowedProtected: external_exports.array(external_exports.strictObject({ path: external_exports.string(), sha256: Sha })).default([]),
+  round: external_exports.number().int().min(0).default(0),
+  slices: external_exports.array(SliceSchema).default([]),
+  costUsd: external_exports.number().nullable().default(null),
+  createdAt: external_exports.string(),
+  updatedAt: external_exports.string()
+});
+var JOB_ID = /^\d{3,}-[a-z0-9]+(-[a-z0-9]+)*$/;
+
+// src/job/store.ts
+var jobDir = (project, id) => join6(project.jobsDir, id);
+var jobFile = (project, id) => join6(jobDir(project, id), "job.json");
+async function writeFileAtomic(file2, data) {
+  const tmp = `${file2}.tmp-${process.pid}-${randomBytes2(4).toString("hex")}`;
+  await writeFile2(tmp, data);
+  try {
+    await rename2(tmp, file2);
+  } catch (e) {
+    await rm(tmp, { force: true });
+    throw e;
+  }
+}
+async function appendEvent(project, ev) {
+  await appendFile2(join6(jobDir(project, ev.job), "events.jsonl"), `${JSON.stringify(ev)}
+`);
+}
+function parseJob(text, file2) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    throw refused(`${file2} is not valid JSON: ${e.message}`);
+  }
+  const r = JobSchema.safeParse(raw);
+  if (!r.success) {
+    const lines = r.error.issues.map((i) => `  ${i.path.join(".") || "(root)"}: ${i.message}`);
+    throw refused(`invalid job file ${file2}:
+${lines.join("\n")}`);
+  }
+  return r.data;
+}
+async function readJob(project, id) {
+  const file2 = jobFile(project, id);
+  let text;
+  try {
+    text = await readFile5(file2, "utf8");
+  } catch {
+    throw refused(`no job ${id} (${file2} not found)`);
+  }
+  return parseJob(text, file2);
+}
+async function updateJob(project, id, change) {
+  if (!JOB_ID.test(id)) throw usageError(`invalid job id "${id}"`);
+  return withLock(join6(jobDir(project, id), "job.lock"), async () => {
+    const before = await readJob(project, id);
+    const changed = change(structuredClone(before));
+    if (changed.id !== before.id) throw blocked(`a change must not alter the job id (${before.id} -> ${changed.id})`);
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const after = JobSchema.parse({ ...changed, updatedAt: now });
+    await writeFileAtomic(jobFile(project, id), `${JSON.stringify(after, null, 2)}
+`);
+    if (after.state !== before.state) {
+      await appendEvent(project, { at: now, job: id, from: before.state, to: after.state, resumeState: after.resumeState });
+    }
+    return after;
+  });
+}
+async function listJobs(project) {
+  let names;
+  try {
+    names = await readdir(project.jobsDir);
+  } catch {
+    return [];
+  }
+  const ids = names.filter((n) => JOB_ID.test(n)).sort();
+  return Promise.all(ids.map((id) => readJob(project, id)));
+}
+var FINISHED = ["done", "cancelled"];
+var isFinished = (job) => FINISHED.includes(job.state);
+var REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+async function resolveJob(project, ref) {
+  if (!REF_PATTERN.test(ref)) throw usageError(`invalid job reference "${ref}"`);
+  if (JOB_ID.test(ref)) {
+    const jobs2 = await listJobs(project);
+    const exact = jobs2.find((j) => j.id === ref);
+    if (exact) return exact;
+  }
+  const jobs = await listJobs(project);
+  const lower = ref.toLowerCase();
+  const matches = jobs.filter(
+    (j) => j.source.ticket?.toLowerCase() === lower || j.slices.some((s) => s.branch === ref)
+  );
+  if (matches.length === 0) throw refused(`no job matches "${ref}"`);
+  if (matches.length === 1) return matches[0];
+  const open3 = matches.filter((j) => !isFinished(j));
+  if (open3.length === 1) return open3[0];
+  const list = matches.map((j) => `  ${j.id}  ${j.state}  ${j.title}`).join("\n");
+  throw refused(`"${ref}" matches several jobs; use the job ID:
+${list}`);
+}
+
+// src/job/transitions.ts
+var EDGES = {
+  design: ["design_review"],
+  design_review: ["plan", "design"],
+  plan: ["plan_review"],
+  plan_review: ["queued", "plan", "design"],
+  queued: ["building"],
+  building: ["reviewing"],
+  reviewing: ["publishing", "building"],
+  publishing: ["pr_review"],
+  pr_review: ["building", "done"]
+};
+var BLOCKABLE = ["queued", "building", "reviewing", "publishing"];
+var FINISHED2 = ["done", "cancelled"];
+function need(ok, reason) {
+  if (!ok) throw refused(reason);
+}
+function approvalsHold(job, facts) {
+  const d = job.approvals.design;
+  const p = job.approvals.plan;
+  need(d && facts.designSha && d.sha256 === facts.designSha, "the design approval is missing or no longer matches design.md; approve it again");
+  need(p && facts.planSha && p.sha256 === facts.planSha, "the plan approval is missing or no longer matches plan.md; approve it again");
+}
+function transition(job, to, facts) {
+  const from = job.state;
+  const next = { ...job, state: to };
+  if (to === "cancelled") {
+    need(!FINISHED2.includes(from), `job ${job.id} is finished (${from}) and cannot be cancelled`);
+    return { ...next, resumeState: null };
+  }
+  if (from === "blocked") {
+    need(job.resumeState !== null, `job ${job.id} is blocked with no resume state`);
+    need(to === job.resumeState, `a blocked job resumes to ${job.resumeState}, not ${to}`);
+    return { ...next, resumeState: null };
+  }
+  if (to === "blocked") {
+    need(BLOCKABLE.includes(from), `a job in ${from} cannot be blocked`);
+    return { ...next, resumeState: from };
+  }
+  need(EDGES[from]?.includes(to), `a job cannot move from ${from} to ${to}`);
+  switch (`${from}>${to}`) {
+    case "design>design_review":
+      need(facts.designSha, "design.md does not exist");
+      break;
+    case "design_review>plan": {
+      const d = job.approvals.design;
+      need(d && facts.designSha && d.sha256 === facts.designSha, "the design approval is missing or does not match the current design.md");
+      break;
+    }
+    case "design_review>design":
+    case "plan_review>design":
+      return { ...next, approvals: { design: null, plan: null } };
+    case "plan>plan_review":
+      need(facts.planValid, "plan.md is missing or invalid");
+      break;
+    case "plan_review>plan":
+      return { ...next, approvals: { ...job.approvals, plan: null } };
+    case "plan_review>queued":
+      approvalsHold(job, facts);
+      break;
+    case "queued>building":
+      approvalsHold(job, facts);
+      need(facts.baselineGreen, "the baseline checks on the base branch have not passed");
+      need(facts.slotFree, "no queue slot is free");
+      break;
+    case "building>reviewing":
+      need(facts.allGatesPass, "not every slice has a gate PASS for its current commit");
+      break;
+    case "reviewing>publishing":
+      need(facts.reviewsPass, "not every reviewer returned PASS");
+      break;
+    case "reviewing>building":
+      need(facts.roundsLeft, "no review rounds left");
+      return { ...next, round: job.round + 1 };
+    case "publishing>pr_review":
+      need(facts.prsOpen, "the PRs are not all open with a verified stack order");
+      break;
+    case "pr_review>done":
+      need(facts.allPrsMerged, "not every PR is merged");
+      break;
+  }
+  return next;
+}
+
+// src/commands/common.ts
+function takeRef(args, usage) {
+  const [ref, ...rest] = args;
+  if (ref === void 0 || ref === "") throw usageError(`usage: ${usage}`);
+  return { ref, rest };
+}
+var summary = (job) => ({ id: job.id, title: job.title, state: job.state, resumeState: job.resumeState });
+function report(ctx, job, message, extra = {}) {
+  if (ctx.json) ctx.out(`${JSON.stringify({ ...summary(job), ...extra })}
+`);
+  else ctx.err(`${message}
+`);
+}
+async function readText(ctx, what) {
+  const text = await ctx.stdin();
+  if (text.trim() === "") throw usageError(`${what} is empty: send the text on stdin`);
+  return text.replace(/\s+$/, "");
+}
+async function refFrom(args, ctx) {
+  if (args[0] === "--ref-stdin") {
+    if (args.length > 1) throw usageError("--ref-stdin takes no other arguments");
+    return (await ctx.stdin()).trim();
+  }
+  if (args.length > 1) throw usageError("expected a single job reference");
+  return args[0] ?? "";
+}
+
+// src/commands/answer.ts
+var answerCommand = {
+  usage: "<id>   answer a blocked job; the text is read from stdin",
+  async run(args, ctx) {
+    const { ref } = takeRef(args, "vost answer <id>");
+    const project = await findProject(ctx.cwd);
+    const found = await resolveJob(project, ref);
+    if (found.state !== "blocked" || found.resumeState === null) {
+      throw refused(`job ${found.id} is not blocked (state ${found.state})`);
+    }
+    const text = await readText(ctx, "the answer");
+    const job = await updateJob(project, found.id, (j) => {
+      if (j.state !== "blocked" || j.resumeState === null) throw refused(`job ${j.id} is no longer blocked`);
+      return transition(j, j.resumeState, {});
+    });
+    await appendFile3(join7(jobDir(project, job.id), "blocked.md"), `
+## Answer ${(/* @__PURE__ */ new Date()).toISOString()}
+
+${text}
+`);
+    report(ctx, job, `${job.id}: answer recorded, back to ${job.state}`);
+    return 0;
+  }
+};
+
+// src/job/approvals.ts
+import { createHash as createHash2 } from "node:crypto";
+import { readFile as readFile6 } from "node:fs/promises";
+import { join as join8 } from "node:path";
+async function sha256File(file2) {
+  try {
+    return createHash2("sha256").update(await readFile6(file2)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+var docPath = (project, job, doc) => join8(jobDir(project, job.id), `${doc}.md`);
+async function documentFacts(project, job) {
+  const designSha = await sha256File(docPath(project, job, "design"));
+  const planSha = await sha256File(docPath(project, job, "plan"));
+  const plan = await readFile6(docPath(project, job, "plan"), "utf8").catch(() => "");
+  return { designSha, planSha, planValid: plan.trim().length > 0 };
+}
+async function approvalsValid(job, project) {
+  const f = await documentFacts(project, job);
+  const design = job.approvals.design !== null && f.designSha === job.approvals.design.sha256;
+  const plan = design && job.approvals.plan !== null && f.planSha === job.approvals.plan.sha256;
+  return { design, plan };
+}
+async function approveJob(project, found) {
+  const doc = found.state === "design_review" ? "design" : found.state === "plan_review" ? "plan" : null;
+  if (!doc) {
+    throw refused(`nothing is waiting for approval: job ${found.id} is in state ${found.state}`);
+  }
+  const facts = await documentFacts(project, found);
+  const sha256 = doc === "design" ? facts.designSha : facts.planSha;
+  if (!sha256) throw refused(`${doc}.md does not exist, nothing to approve`);
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const job = await updateJob(project, found.id, (j) => {
+    if (j.state !== found.state) throw refused(`job ${j.id} changed to ${j.state} meanwhile; nothing was approved`);
+    const approved = { ...j, approvals: { ...j.approvals, [doc]: { sha256, at } } };
+    return transition(approved, doc === "design" ? "plan" : "queued", facts);
+  });
+  return { job, doc, sha256 };
+}
+
+// src/commands/approve.ts
+var approveCommand = {
+  usage: "[id]   approve the document that is waiting (invoked by /vost:approve only)",
+  async run(args, ctx) {
+    const ref = await refFrom(args, ctx);
+    const project = await findProject(ctx.cwd);
+    let found;
+    if (ref === "") {
+      const waiting = (await listJobs(project)).filter((j) => j.state === "design_review" || j.state === "plan_review");
+      if (waiting.length === 0) throw refused("nothing is waiting for approval");
+      if (waiting.length > 1) {
+        const list = waiting.map((j) => `  ${j.id}  ${j.state}  ${j.title}`).join("\n");
+        throw refused(`several jobs are waiting for approval; name one:
+${list}`);
+      }
+      found = waiting[0];
+    } else {
+      found = await resolveJob(project, ref);
+    }
+    const { job, doc, sha256 } = await approveJob(project, found);
+    if (ctx.json) ctx.out(`${JSON.stringify({ ...summary(job), approved: doc, sha256 })}
+`);
+    else {
+      ctx.out(`Approved the ${doc} of job ${job.id} (${job.title}).
+`);
+      ctx.out(`${doc}.md sha256: ${sha256}
+`);
+      ctx.out(`State is now ${job.state}.
+`);
+    }
+    return 0;
+  }
+};
+
+// src/commands/cancel.ts
+var cancelCommand = {
+  usage: "<id>   stop a job; branches and PRs stay",
+  async run(args, ctx) {
+    const ref = await refFrom(args, ctx);
+    if (ref === "") throw usageError("usage: vost cancel <id>");
+    const project = await findProject(ctx.cwd);
+    const found = await resolveJob(project, ref);
+    const job = await updateJob(project, found.id, (j) => transition(j, "cancelled", {}));
+    if (ctx.json) ctx.out(`${JSON.stringify(summary(job))}
+`);
+    else ctx.out(`Cancelled job ${job.id} (${job.title}). Branches and PRs were left as they are.
+`);
+    return 0;
+  }
+};
+
+// src/hook.ts
+import { basename as basename2 } from "node:path";
+function heredocTag(line, at) {
+  let j = at + 2;
+  const strip = line[j] === "-";
+  if (strip) j++;
+  while (line[j] === " " || line[j] === "	") j++;
+  let delim = "";
+  let quoted = false;
+  while (j < line.length && !/[\s;|&<>()]/.test(line[j])) {
+    const c = line[j];
+    if (c === "'" || c === '"') {
+      quoted = true;
+      const e = line.indexOf(c, j + 1);
+      const end = e < 0 ? line.length : e;
+      delim += line.slice(j + 1, end);
+      j = end + 1;
+    } else if (c === "\\") {
+      quoted = true;
+      delim += line[j + 1] ?? "";
+      j += 2;
+    } else {
+      delim += c;
+      j++;
+    }
+  }
+  return delim === "" ? null : { tag: { delim, quoted, strip }, next: j };
+}
+function bodyEnd(line, start, h) {
+  let pos = start;
+  while (pos < line.length) {
+    const nl = line.indexOf("\n", pos);
+    const stop = nl < 0 ? line.length : nl;
+    const text = line.slice(pos, stop);
+    if ((h.strip ? text.replace(/^\t+/, "") : text) === h.delim) return { bodyTo: pos, after: Math.min(stop + 1, line.length) };
+    pos = stop + 1;
+  }
+  return { bodyTo: line.length, after: line.length };
+}
+function substitutions(body) {
+  const out = [];
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "\\") i++;
+    else if (body[i] === "$" && body[i + 1] === "(") {
+      let level = 1;
+      let j = i + 2;
+      for (; j < body.length && level > 0; j++) {
+        if (body[j] === "(") level++;
+        else if (body[j] === ")") level--;
+      }
+      out.push(body.slice(i + 2, j - 1));
+      i = j - 1;
+    } else if (body[i] === "`") {
+      const e = body.indexOf("`", i + 1);
+      const stop = e < 0 ? body.length : e;
+      out.push(body.slice(i + 1, stop));
+      i = stop;
+    }
+  }
+  return out;
+}
+var MAX_DEPTH = 5;
+function simpleCommands(line, depth = 0) {
+  const cmds = [];
+  if (depth > MAX_DEPTH) return cmds;
+  let words = [];
+  let cur = "";
+  let inWord = false;
+  const endWord = () => {
+    if (inWord) words.push(cur);
+    cur = "";
+    inWord = false;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length > 0) cmds.push(words);
+    words = [];
+  };
+  const sub = (inner) => cmds.push(...simpleCommands(inner, depth + 1));
+  const closeParen = (from) => {
+    let level = 1;
+    const pending = [];
+    for (let j = from; j < line.length; j++) {
+      const c = line[j];
+      if (c === "\n" && pending.length > 0) {
+        let pos = j + 1;
+        for (const h of pending.splice(0)) pos = bodyEnd(line, pos, h).after;
+        j = pos - 1;
+      } else if (c === "<" && line[j + 1] === "<" && line[j + 2] !== "<") {
+        const t = heredocTag(line, j);
+        if (t) {
+          pending.push(t.tag);
+          j = t.next - 1;
+        } else j++;
+      } else if (c === "\\") j++;
+      else if (c === "'") {
+        const e = line.indexOf("'", j + 1);
+        if (e < 0) return line.length;
+        j = e;
+      } else if (c === "(") level++;
+      else if (c === ")" && --level === 0) return j;
+    }
+    return line.length;
+  };
+  const heredocs = [];
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === "'") {
+      const e = line.indexOf("'", i + 1);
+      const end = e < 0 ? line.length : e;
+      cur += line.slice(i + 1, end);
+      inWord = true;
+      i = end + 1;
+    } else if (ch === '"') {
+      inWord = true;
+      i++;
+      while (i < line.length && line[i] !== '"') {
+        const c = line[i];
+        if (c === "\\" && i + 1 < line.length) {
+          cur += line[i + 1];
+          i += 2;
+        } else if (c === "$" && line[i + 1] === "(") {
+          const end = closeParen(i + 2);
+          sub(line.slice(i + 2, end));
+          i = end + 1;
+        } else if (c === "`") {
+          const end = line.indexOf("`", i + 1);
+          const stop = end < 0 ? line.length : end;
+          sub(line.slice(i + 1, stop));
+          i = stop + 1;
+        } else {
+          cur += c;
+          i++;
+        }
+      }
+      i++;
+    } else if (ch === "\\") {
+      if (line[i + 1] !== "\n" && i + 1 < line.length) {
+        cur += line[i + 1];
+        inWord = true;
+      }
+      i += 2;
+    } else if (ch === "$" && line[i + 1] === "(") {
+      const end = closeParen(i + 2);
+      sub(line.slice(i + 2, end));
+      i = end + 1;
+    } else if (ch === "`") {
+      const end = line.indexOf("`", i + 1);
+      const stop = end < 0 ? line.length : end;
+      sub(line.slice(i + 1, stop));
+      i = stop + 1;
+    } else if (ch === "#" && !inWord) {
+      while (i < line.length && line[i] !== "\n") i++;
+    } else if (ch === " " || ch === "	") {
+      endWord();
+      i++;
+    } else if (ch === "<" && line[i + 1] === "<" && line[i + 2] === "<") {
+      endWord();
+      i += 3;
+    } else if (ch === "<" && line[i + 1] === "<") {
+      const t = heredocTag(line, i);
+      if (t) {
+        heredocs.push(t.tag);
+        i = t.next;
+      } else i += 2;
+    } else if (ch === "\n") {
+      endCommand();
+      i++;
+      let pos = i;
+      for (const h of heredocs.splice(0)) {
+        const { bodyTo, after } = bodyEnd(line, pos, h);
+        if (!h.quoted) for (const inner of substitutions(line.slice(pos, bodyTo))) sub(inner);
+        pos = after;
+      }
+      i = pos;
+    } else if (ch === ";" || ch === "|" || ch === "&" || ch === "(" || ch === ")") {
+      endCommand();
+      i++;
+    } else {
+      cur += ch;
+      inWord = true;
+      i++;
+    }
+  }
+  endCommand();
+  return cmds;
+}
+var WRAPPERS = /* @__PURE__ */ new Set(["env", "command", "exec", "nohup", "nice", "time", "builtin", "sudo"]);
+var KEYWORDS = /* @__PURE__ */ new Set(["{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"]);
+var SHELLS = /* @__PURE__ */ new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+var VOST_BINS = /* @__PURE__ */ new Set(["vost", "vost.mjs"]);
+var ENV_VALUE_FLAGS = /* @__PURE__ */ new Set(["-u", "-C", "-S", "--unset", "--chdir"]);
+function stripPrefix(words) {
+  let w = words;
+  for (; ; ) {
+    const head = w[0];
+    if (head === void 0) return w;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head) || KEYWORDS.has(head)) {
+      w = w.slice(1);
+    } else if (WRAPPERS.has(basename2(head))) {
+      const isEnv = basename2(head) === "env";
+      w = w.slice(1);
+      while (w[0]?.startsWith("-")) w = w.slice(isEnv && ENV_VALUE_FLAGS.has(w[0]) ? 2 : 1);
+    } else {
+      return w;
+    }
+  }
+}
+function positionals(args, valueFlags) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") {
+      out.push(...args.slice(i + 1));
+      break;
+    }
+    if (valueFlags.has(a)) i++;
+    else if (!a.startsWith("-")) out.push(a);
+  }
+  return out;
+}
+var GIT_VALUE_FLAGS = /* @__PURE__ */ new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"]);
+var GH_VALUE_FLAGS = /* @__PURE__ */ new Set(["-R", "--repo", "--hostname"]);
+var GH_STACK_BLOCKED = /* @__PURE__ */ new Set(["submit", "push", "sync", "merge"]);
+var GH_PR_BLOCKED = /* @__PURE__ */ new Set(["ready", "merge", "review"]);
+function scan(line, found, depth = 0) {
+  if (depth > MAX_DEPTH) return;
+  for (const raw of simpleCommands(line)) {
+    const words = stripPrefix(raw);
+    const head = words[0];
+    if (head === void 0) continue;
+    const cmd = basename2(head);
+    const args = words.slice(1);
+    if (SHELLS.has(cmd) || cmd === "eval") {
+      if (cmd === "eval") scan(args.join(" "), found, depth + 1);
+      else {
+        const k = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
+        if (k >= 0 && args[k + 1] !== void 0) scan(args[k + 1], found, depth + 1);
+      }
+    }
+    let vostArgs = null;
+    if (VOST_BINS.has(cmd)) vostArgs = args;
+    else if (cmd === "node" || SHELLS.has(cmd)) {
+      const k = args.findIndex((a) => !a.startsWith("-"));
+      if (k >= 0 && VOST_BINS.has(basename2(args[k]))) vostArgs = args.slice(k + 1);
+    }
+    if (vostArgs && positionals(vostArgs, /* @__PURE__ */ new Set())[0] === "approve") found.approve = true;
+    if (cmd === "git") {
+      if (positionals(args, GIT_VALUE_FLAGS)[0] === "push") found.publish.push("git push");
+    } else if (cmd === "gh") {
+      const [group, sub] = positionals(args, GH_VALUE_FLAGS);
+      if (group === "stack" && sub && GH_STACK_BLOCKED.has(sub)) found.publish.push(`gh stack ${sub}`);
+      if (group === "pr" && sub && GH_PR_BLOCKED.has(sub)) found.publish.push(`gh pr ${sub}`);
+    }
+  }
+}
+var isFactoryAgent = (input2) => typeof input2.agent_type === "string" && input2.agent_type.startsWith("vost:");
+function decide(input2, lock) {
+  if (input2.tool_name !== "Bash") return { deny: false };
+  const command = input2.tool_input?.command;
+  if (typeof command !== "string") return { deny: false };
+  const found = { approve: false, publish: [] };
+  scan(command, found);
+  if (found.approve) {
+    return {
+      deny: true,
+      reason: "`vost approve` is only run by the user through /vost:approve. Ask the user to run /vost:approve; never approve a job yourself."
+    };
+  }
+  const holdsLock = lock !== null && input2.session_id !== void 0 && input2.session_id === lock.sessionId;
+  if (found.publish.length > 0 && (isFactoryAgent(input2) || holdsLock)) {
+    return {
+      deny: true,
+      reason: `\`${found.publish[0]}\` is not allowed in a factory session. The vost CLI publishes after the gate; merging and marking PRs ready are done by the user.`
+    };
+  }
+  return { deny: false };
+}
+
+// src/commands/hook.ts
+function parseInput(raw) {
+  const v = JSON.parse(raw);
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error("hook input is not a JSON object");
+  return v;
+}
+var hookCommand = {
+  usage: "pre-tool-use   Claude Code hook entrypoint: reads the hook JSON on stdin (used by hooks/hooks.json)",
+  async run(args, ctx) {
+    if (args[0] !== "pre-tool-use") throw usageError("usage: vost hook pre-tool-use");
+    let input2;
+    try {
+      input2 = parseInput(await ctx.stdin());
+    } catch (e) {
+      ctx.err(`vost hook: ignoring malformed input (${e.message}); allowing
+`);
+      return 0;
+    }
+    let lock = null;
+    try {
+      lock = await readRunnerLock(await findProject(typeof input2.cwd === "string" ? input2.cwd : ctx.cwd));
+    } catch {
+    }
+    const d = decide(input2, lock);
+    if (d.deny) {
+      ctx.out(
+        `${JSON.stringify({
+          hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.reason }
+        })}
+`
+      );
+    }
+    return 0;
+  }
+};
+
+// src/commands/revise.ts
+import { appendFile as appendFile4 } from "node:fs/promises";
+import { join as join9 } from "node:path";
+var reviseCommand = {
+  usage: "<id> [--to design]   send the design or plan back; the change request is read from stdin",
+  async run(args, ctx) {
+    const { ref, rest } = takeRef(args, "vost revise <id> [--to design]");
+    let target = null;
+    if (rest.length > 0) {
+      if (rest[0] !== "--to" || rest[1] !== "design" && rest[1] !== "plan" || rest.length > 2) {
+        throw usageError("usage: vost revise <id> [--to design]");
+      }
+      target = rest[1];
+    }
+    const project = await findProject(ctx.cwd);
+    const found = await resolveJob(project, ref);
+    const natural = found.state === "design_review" ? "design" : found.state === "plan_review" ? "plan" : null;
+    if (!natural) throw refused(`nothing to revise: job ${found.id} is in state ${found.state}`);
+    const to = target ?? natural;
+    if (to === "plan" && natural === "design") throw refused("a design under review can only go back to design");
+    const text = await readText(ctx, "the change request");
+    const job = await updateJob(project, found.id, (j) => {
+      if (j.state !== found.state) throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
+      return transition(j, to, {});
+    });
+    const at = (/* @__PURE__ */ new Date()).toISOString();
+    await appendFile4(join9(jobDir(project, job.id), "revisions.md"), `## ${at} (${found.state} -> ${to})
+
+${text}
+
+`);
+    report(ctx, job, `${job.id}: sent back to ${to}; the request is in revisions.md`);
+    return 0;
+  }
+};
+
+// src/commands/status.ts
+function waitingFor(job) {
+  switch (job.state) {
+    case "design_review":
+      return "approve the design (/vost:approve) or send it back (/vost:revise)";
+    case "plan_review":
+      return "approve the plan (/vost:approve) or send it back (/vost:revise)";
+    case "blocked":
+      return "answer the question in blocked.md (/vost:answer)";
+    case "pr_review":
+      return "review the PRs, then merge or send feedback";
+    default:
+      return "";
+  }
+}
+var statusCommand = {
+  usage: "[id]   show job states and what is waiting for you",
+  async run(args, ctx) {
+    const ref = await refFrom(args, ctx);
+    const project = await findProject(ctx.cwd);
+    if (ref !== "") {
+      const job = await resolveJob(project, ref);
+      const valid = await approvalsValid(job, project);
+      if (ctx.json) {
+        ctx.out(`${JSON.stringify({ ...job, approvalsValid: valid, waitingFor: waitingFor(job) || null }, null, 2)}
+`);
+        return 0;
+      }
+      ctx.out(`${job.id}  ${job.state}${job.resumeState ? ` (was ${job.resumeState})` : ""}
+${job.title}
+`);
+      ctx.out(`approvals: design ${valid.design ? "valid" : "no"}, plan ${valid.plan ? "valid" : "no"}
+`);
+      for (const s of job.slices) {
+        ctx.out(`slice ${s.n}  ${s.state.padEnd(8)} ${s.branch}${s.pr ? `  ${s.pr.url}` : ""}
+`);
+      }
+      const w = waitingFor(job);
+      if (w) ctx.out(`waiting for you: ${w}
+`);
+      return 0;
+    }
+    const jobs = await listJobs(project);
+    if (ctx.json) {
+      ctx.out(`${JSON.stringify(jobs.map((j) => ({ id: j.id, title: j.title, state: j.state, waitingFor: waitingFor(j) || null })), null, 2)}
+`);
+      return 0;
+    }
+    if (jobs.length === 0) {
+      ctx.out("No jobs yet.\n");
+      return 0;
+    }
+    for (const j of jobs) {
+      const w = waitingFor(j);
+      ctx.out(`${j.id.padEnd(28)} ${j.state.padEnd(14)} ${j.title}${w ? `
+${" ".repeat(44)}-> ${w}` : ""}
+`);
+    }
+    return 0;
+  }
+};
+
+// src/commands/submit.ts
+var submitCommand = {
+  usage: "<id>   send the finished design (or plan) for your approval",
+  async run(args, ctx) {
+    const { ref } = takeRef(args, "vost submit <id>");
+    const project = await findProject(ctx.cwd);
+    const found = await resolveJob(project, ref);
+    const to = found.state === "design" ? "design_review" : found.state === "plan" ? "plan_review" : null;
+    if (!to) throw refused(`nothing to submit: job ${found.id} is in state ${found.state}`);
+    const facts = await documentFacts(project, found);
+    const job = await updateJob(project, found.id, (j) => {
+      if (j.state !== found.state) throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
+      return transition(j, to, facts);
+    });
+    report(ctx, job, `${job.id}: ${job.state}; waiting for /vost:approve`);
+    return 0;
+  }
+};
+
 // src/cli.ts
 var commands = {
   init: initCommand,
-  doctor: doctorCommand
+  doctor: doctorCommand,
+  submit: submitCommand,
+  approve: approveCommand,
+  revise: reviseCommand,
+  answer: answerCommand,
+  cancel: cancelCommand,
+  status: statusCommand,
+  hook: hookCommand
 };
 function usageText() {
   const lines = Object.entries(commands).map(([name, c]) => `  vost ${name.padEnd(8)} ${c.usage}`);
