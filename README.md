@@ -15,49 +15,33 @@ What it does not do: merge, mark a PR ready, or deploy. That stays with you.
 
 ## Install
 
-### 1. Prepare the tools (once per machine)
+Open Claude Code in the project where you want to use the factory and paste:
 
-```sh
-gh auth login                                  # repo scope; add workflow if branches may touch .github/workflows
-gh extension install github/gh-stack
-git config --global rerere.enabled true        # recommended: reuses conflict resolutions when restacking
+```text
+Install vost-factory in this project, following the instructions in:
+
+https://github.com/VladOSTAFI/vost-factory/blob/main/INSTALL.md
 ```
 
-Stacked pull requests must also be enabled for every repository you want the factory to publish to.
+Claude checks the requirements, installs the plugin, and tells you what to fix if something is missing. [INSTALL.md](INSTALL.md) holds the steps it follows. Nothing is copied into your project. When it is done:
 
-### 2. Install the plugin (once per machine)
-
-In Claude Code:
-
-```
-/plugin marketplace add VladOSTAFI/vost-factory
-/plugin install vost@vost-factory
-```
-
-Restart Claude Code so the `/vost:*` commands and the protection hook load. Nothing needs to be built: the CLI bundle (`dist/vost.mjs`) is committed and runs on your Node.js.
-
-To install from a local clone instead, for example to try changes:
-
-```sh
-git clone https://github.com/VladOSTAFI/vost-factory.git
-```
-
-```
-/plugin marketplace add /path/to/vost-factory
-/plugin install vost@vost-factory
-```
-
-### 3. Set up each project (once per repository)
-
-Open Claude Code in the project's main checkout and run:
-
-```
-/vost:init
-```
-
-`/vost:init` detects the project's check commands (types, lint, tests, build) for npm, pnpm, yarn, bun and Python (ruff, mypy, pytest). It shows them for you to confirm or edit, writes `.vost/config.json` and then runs `vost doctor`. Fix anything doctor reports before you start a job.
+1. Restart Claude Code, so the `/vost:*` commands and the protection hook load.
+2. Run `/vost:init`. It detects the project's check commands (types, lint, tests, build) for npm, pnpm, yarn, bun and Python (ruff, mypy, pytest), shows them for you to confirm or edit, writes `.vost/config.json` and runs `vost doctor`. Fix anything doctor reports before you start a job.
 
 The factory keeps its state in `.vost/`, which is added to `.git/info/exclude`, so the repository carries no trace of it. Slice worktrees are created next to the project, in `../.worktrees-<project>/<branch>`, not inside it.
+
+### Manual install
+
+If you prefer to run the steps yourself:
+
+```sh
+gh extension install github/gh-stack
+git config --global rerere.enabled true        # optional: reuses conflict resolutions when restacking
+claude plugin marketplace add VladOSTAFI/vost-factory
+claude plugin install vost@vost-factory
+```
+
+Then restart Claude Code and run `/vost:init` in each project. To try a local clone instead, add the marketplace by path: `claude plugin marketplace add /path/to/vost-factory`.
 
 ## Updating
 
@@ -67,6 +51,8 @@ The factory keeps its state in `.vost/`, which is added to `.git/info/exclude`, 
 ```
 
 Restart the session afterwards. The bundle (`dist/vost.mjs`) is committed, so there is no build step. A job that was unfinished before the update continues: new fields in `job.json` are optional and default to their old behaviour, and `/vost:run` picks the job up where it stopped.
+
+To uninstall, see [INSTALL.md](INSTALL.md#uninstalling).
 
 ## Commands
 
