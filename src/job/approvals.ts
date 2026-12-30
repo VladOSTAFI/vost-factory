@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { refused } from "../errors.js";
+import { pendingProtectedFile, type ProtectedChange } from "../gate.js";
 import { parsePlan } from "../plan/parse.js";
 import type { Project } from "../paths.js";
 import type { Job } from "./schema.js";
@@ -39,7 +40,7 @@ export async function approvalsValid(job: Job, project: Project): Promise<{ desi
   return { design, plan };
 }
 
-export type Approved = { job: Job; doc: Doc; sha256: string };
+export type Approved = { job: Job; doc: Doc | "protected"; sha256: string; paths?: string[] };
 
 /** Approves whichever document is waiting, at the content it has right now. */
 export async function approveDetailed(project: Project, ref: string): Promise<Approved> {
@@ -47,7 +48,23 @@ export async function approveDetailed(project: Project, ref: string): Promise<Ap
   return approveJob(project, found);
 }
 
+/** A job blocked by a protected change: allow exactly those files at exactly those contents. */
+async function approveProtected(project: Project, found: Job): Promise<Approved> {
+  const file = pendingProtectedFile(project, found.id);
+  const text = await readFile(file, "utf8").catch(() => null);
+  if (text === null) throw refused(`job ${found.id} is blocked, but not by a protected change; answer it with /vost:answer`);
+  const { changes } = JSON.parse(text) as { changes: ProtectedChange[] };
+  const job = await updateJob(project, found.id, (j) => {
+    if (j.state !== "blocked" || j.resumeState === null) throw refused(`job ${j.id} is no longer blocked`);
+    const kept = j.allowedProtected.filter((a) => !changes.some((c) => c.path === a.path));
+    return transition({ ...j, allowedProtected: [...kept, ...changes] }, j.resumeState, {});
+  });
+  await rm(file, { force: true });
+  return { job, doc: "protected", sha256: "", paths: changes.map((c) => c.path) };
+}
+
 export async function approveJob(project: Project, found: Job): Promise<Approved> {
+  if (found.state === "blocked") return approveProtected(project, found);
   const doc: Doc | null = found.state === "design_review" ? "design" : found.state === "plan_review" ? "plan" : null;
   if (!doc) {
     throw refused(`nothing is waiting for approval: job ${found.id} is in state ${found.state}`);

@@ -64,7 +64,7 @@ export const JobSchema = z.strictObject({
     .strictObject({ design: ApprovalSchema.nullable().default(null), plan: ApprovalSchema.nullable().default(null) })
     .default({ design: null, plan: null }),
   /** Protected files approved by the user, each bound to the exact content hash. */
-  allowedProtected: z.array(z.strictObject({ path: z.string(), sha256: Sha })).default([]),
+  allowedProtected: z.array(z.strictObject({ path: z.string().min(1), blobSha: z.string().min(1) })).default([]),
   round: z.number().int().min(0).default(0),
   slices: z.array(SliceSchema).default([]),
   costUsd: z.number().nullable().default(null),

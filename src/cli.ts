@@ -7,7 +7,9 @@ import { newCommand } from "./commands/new.js";
 import { answerCommand } from "./commands/answer.js";
 import { approveCommand } from "./commands/approve.js";
 import { cancelCommand } from "./commands/cancel.js";
+import { gateCommand } from "./commands/gate.js";
 import { hookCommand } from "./commands/hook.js";
+import { prepareCommand } from "./commands/prepare.js";
 import { reviseCommand } from "./commands/revise.js";
 import { statusCommand } from "./commands/status.js";
 import { submitCommand } from "./commands/submit.js";
@@ -33,6 +35,8 @@ export const commands: Record<string, Command> = {
   answer: answerCommand,
   cancel: cancelCommand,
   status: statusCommand,
+  prepare: prepareCommand,
+  gate: gateCommand,
   hook: hookCommand,
 };
 
