@@ -1,0 +1,61 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
+import { VostError } from "../src/errors.js";
+import type { Project } from "../src/paths.js";
+import { tmpDir } from "./helpers.js";
+
+function project(config: unknown): { p: Project; text: string } {
+  const root = tmpDir();
+  const vostDir = join(root, ".vost");
+  mkdirSync(vostDir, { recursive: true });
+  const text = typeof config === "string" ? config : JSON.stringify(config);
+  writeFileSync(join(vostDir, "config.json"), text);
+  return { p: { root, vostDir, jobsDir: join(vostDir, "jobs"), name: "p" }, text };
+}
+
+const check = (name: string) => ({ name, run: `npm run ${name}` });
+
+describe("loadConfig", () => {
+  it("rejects an empty checks list", async () => {
+    const { p } = project({ schemaVersion: 1, checks: [] });
+    await expect(loadConfig(p)).rejects.toThrow(/checks/);
+  });
+
+  it("rejects duplicate check names", async () => {
+    const { p } = project({ schemaVersion: 1, checks: [check("lint"), check("lint")] });
+    await expect(loadConfig(p)).rejects.toThrow(/duplicate/i);
+  });
+
+  it("applies defaults: concurrency 2, maxRounds 3, remote origin", async () => {
+    const { p, text } = project({ schemaVersion: 1, checks: [check("test")] });
+    const { config, sha256 } = await loadConfig(p);
+    expect(config.concurrency).toBe(2);
+    expect(config.maxRounds).toBe(3);
+    expect(config.remote).toBe("origin");
+    expect(config.base).toBe("main");
+    expect(config.setup).toEqual([]);
+    expect(config.checks[0]?.timeoutSec).toBe(900);
+    expect(config.maxCostUsdPerJob).toBeNull();
+    expect(sha256).toBe(createHash("sha256").update(text).digest("hex"));
+  });
+
+  it("names the invalid field in the error message", async () => {
+    const { p } = project({ schemaVersion: 1, concurrency: 0, checks: [check("test")] });
+    const err = await loadConfig(p).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(VostError);
+    expect((err as Error).message).toContain("concurrency");
+  });
+
+  it("names a nested field path", async () => {
+    const { p } = project({ schemaVersion: 1, checks: [{ name: "x" }] });
+    await expect(loadConfig(p)).rejects.toThrow(/checks\.0\.run/);
+  });
+
+  it("fails with a hint when config.json is missing or not JSON", async () => {
+    const { p } = project("{nope");
+    await expect(loadConfig(p)).rejects.toThrow(/config\.json/);
+  });
+});

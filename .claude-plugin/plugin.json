@@ -1,0 +1,8 @@
+{
+  "name": "vost",
+  "version": "0.1.0",
+  "description": "A personal software factory: requirements to approved design and plan to stacked draft PRs that passed checks and review.",
+  "author": { "name": "vlad-ostafi" },
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png"
+}

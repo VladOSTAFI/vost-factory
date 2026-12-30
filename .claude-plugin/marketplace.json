@@ -1,0 +1,12 @@
+{
+  "name": "vost-factory",
+  "description": "vost: a personal software factory for Claude Code.",
+  "owner": { "name": "vlad-ostafi" },
+  "plugins": [
+    {
+      "name": "vost",
+      "source": "./",
+      "description": "A personal software factory: requirements to approved design and plan to stacked draft PRs."
+    }
+  ]
+}

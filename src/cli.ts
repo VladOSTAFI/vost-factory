@@ -1,0 +1,83 @@
+import { VostError, EXIT } from "./errors.js";
+import { run as realRun, type Runner } from "./exec.js";
+import plugin from "../.claude-plugin/plugin.json" with { type: "json" };
+import { doctorCommand } from "./commands/doctor.js";
+import { initCommand } from "./commands/init.js";
+
+export type Ctx = {
+  cwd: string;
+  json: boolean;
+  out(s: string): void;
+  err(s: string): void;
+  stdin(): Promise<string>;
+  run: Runner;
+};
+
+export type Command = { usage: string; run(args: string[], ctx: Ctx): Promise<number> };
+
+export const commands: Record<string, Command> = {
+  init: initCommand,
+  doctor: doctorCommand,
+};
+
+export function usageText(): string {
+  const lines = Object.entries(commands).map(([name, c]) => `  vost ${name.padEnd(8)} ${c.usage}`);
+  return [
+    "Usage: vost <command> [options]",
+    "",
+    "Commands:",
+    ...lines,
+    "",
+    "Options:",
+    "  --json       machine-readable output on stdout",
+    "  --version    print the version",
+    "",
+  ].join("\n");
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+export async function main(argv: string[], overrides: Partial<Ctx> = {}): Promise<number> {
+  const ctx: Ctx = {
+    cwd: process.cwd(),
+    json: false,
+    out: (s) => void process.stdout.write(s),
+    err: (s) => void process.stderr.write(s),
+    stdin: readStdin,
+    run: realRun,
+    ...overrides,
+  };
+
+  const args = argv.filter((a) => a !== "--json");
+  ctx.json = args.length !== argv.length;
+  const [name, ...rest] = args;
+
+  if (name === "--version" || name === "-v") {
+    ctx.out(`${plugin.version}\n`);
+    return EXIT.ok;
+  }
+  if (name === "--help" || name === "-h" || name === "help") {
+    ctx.err(usageText());
+    return EXIT.ok;
+  }
+  const command = name === undefined ? undefined : Object.hasOwn(commands, name) ? commands[name] : undefined;
+  if (!command) {
+    ctx.err(name === undefined ? "vost: missing command\n\n" : `vost: unknown command "${name}"\n\n`);
+    ctx.err(usageText());
+    return EXIT.usage;
+  }
+  try {
+    return await command.run(rest, ctx);
+  } catch (e) {
+    if (e instanceof VostError) {
+      ctx.err(`vost: ${e.message}\n`);
+      return e.exitCode;
+    }
+    ctx.err(`vost: internal error: ${e instanceof Error ? e.message : String(e)}\n`);
+    return EXIT.blocked;
+  }
+}
