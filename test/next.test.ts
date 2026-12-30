@@ -70,6 +70,12 @@ describe("nextActions", () => {
     expect(nextActions(states.map((s, i) => job(i + 1, s)), cfg(), [], env)).toEqual([]);
   });
 
+  it("a publishing job gets the publish action, and not twice", () => {
+    const j = job(1, "publishing", [slice(1)]);
+    expect(nextActions([j], cfg(), [], env)).toEqual([{ key: "publish:001-job", jobId: "001-job", kind: "cli", args: ["publish", "001-job"] }]);
+    expect(nextActions([j], cfg(), ["publish:001-job"], env)).toEqual([]);
+  });
+
   it("the slice-lead prompt starts with the four fixed lines and points to the gate log after a FAIL", () => {
     const failed = slice(1, {
       state: "building",

@@ -9,6 +9,10 @@
 //                   a small gh-stack: init, view --json, and rebase --upstack --no-trunk / --continue / --abort
 //                   implemented with real `git rebase --onto` in the worktree of each upper branch.
 //                   Exit codes follow the gh-stack README: 2 not in a stack, 3 rebase conflict.
+//   FAKE_GH_PRS     file; the PRs {next, prs:[{number,url,isDraft,baseRefName,headRefName,state,title,body}]}.
+//                   `stack submit [--auto] [--open]` creates a draft PR for each stack branch that has none (ready with --open
+//                   or FAKE_GH_SUBMIT_READY=1) and exits 4 after FAKE_GH_SUBMIT_FAIL_AFTER new PRs; `pr view|create|edit` work on it
+//                   (the body arrives on stdin with --body-file -). No `pr ready` or `pr merge` exists.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -45,6 +49,60 @@ const stackFile = env.FAKE_GH_STACK;
 const stateFile = stackFile ? `${stackFile}.rebase` : null;
 const readJson = (f) => (f && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null);
 
+const prsFile = env.FAKE_GH_PRS;
+const loadPrs = () => readJson(prsFile) ?? { next: 1, prs: [] };
+const savePrs = (d) => fs.writeFileSync(prsFile, JSON.stringify(d));
+const flag = (name) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+const readStdin = () => {
+  try {
+    return fs.readFileSync(0, "utf8");
+  } catch {
+    return "";
+  }
+};
+function addPr(d, head, base, draft, title, body) {
+  const number = d.next++;
+  const pr = { number, url: `https://github.com/acme/widgets/pull/${number}`, isDraft: draft, baseRefName: base, headRefName: head, state: "OPEN", title, body };
+  d.prs.push(pr);
+  return pr;
+}
+const findPr = (d, head) => [...d.prs].reverse().find((p) => p.headRefName === head);
+
+if (args[0] === "pr") {
+  const d = loadPrs();
+  if (args[1] === "view") {
+    const pr = findPr(d, args[2]);
+    if (!pr) {
+      err(`no pull requests found for branch "${args[2]}"\n`);
+      done(1);
+    }
+    out(`${JSON.stringify(pr)}\n`);
+    done(0);
+  }
+  if (args[1] === "create") {
+    const pr = addPr(d, flag("--head"), flag("--base"), args.includes("--draft"), flag("--title"), readStdin());
+    savePrs(d);
+    out(`${pr.url}\n`);
+    done(0);
+  }
+  if (args[1] === "edit") {
+    const pr = d.prs.find((p) => String(p.number) === args[2]);
+    if (!pr) {
+      err("no such PR\n");
+      done(1);
+    }
+    if (flag("--title") !== undefined) pr.title = flag("--title");
+    if (args.includes("--body-file")) pr.body = readStdin();
+    savePrs(d);
+    done(0);
+  }
+  err(`fake gh: unsupported pr command ${args[1]}\n`);
+  done(1);
+}
+
 if (args[0] !== "stack") {
   err(`fake gh: unsupported command ${args.join(" ")}\n`);
   done(1);
@@ -64,6 +122,29 @@ if (sub === "view") {
     done(2);
   }
   out(`${JSON.stringify({ trunk: { name: stack.base }, branches: stack.branches.map((name) => ({ name })) })}\n`);
+  done(0);
+}
+if (sub === "submit") {
+  const stack = readJson(stackFile);
+  if (!stack) {
+    err("not in a stack\n");
+    done(2);
+  }
+  const d = loadPrs();
+  const ready = args.includes("--open") || env.FAKE_GH_SUBMIT_READY === "1";
+  const limit = env.FAKE_GH_SUBMIT_FAIL_AFTER === undefined ? Infinity : Number(env.FAKE_GH_SUBMIT_FAIL_AFTER);
+  let created = 0;
+  for (const [i, b] of stack.branches.entries()) {
+    if (findPr(d, b)) continue;
+    if (created >= limit) {
+      savePrs(d);
+      err("API failure while creating pull requests\n");
+      done(4);
+    }
+    addPr(d, b, i === 0 ? stack.base : stack.branches[i - 1], !ready, b, "");
+    created++;
+  }
+  savePrs(d);
   done(0);
 }
 if (sub !== "rebase") {

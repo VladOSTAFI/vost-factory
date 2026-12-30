@@ -18095,8 +18095,8 @@ var contributors = {
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
-  const list = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
-  for (const ch of list)
+  const list2 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list2)
     contributors[ch._zod.def.check]?.(agg, ch._zod.def);
   const bag = schema._zod.bag;
   if (bag.minimum !== void 0)
@@ -22165,7 +22165,7 @@ var SliceSchema = external_exports.strictObject({
     parent: external_exports.string(),
     configSha256: external_exports.string()
   }).nullable().default(null),
-  pr: external_exports.strictObject({ number: external_exports.number().int(), url: external_exports.string() }).nullable().default(null)
+  pr: external_exports.strictObject({ number: external_exports.number().int(), url: external_exports.string(), createdByFactory: external_exports.boolean().optional() }).nullable().default(null)
 });
 var JobSchema = external_exports.strictObject({
   schemaVersion: external_exports.literal(1),
@@ -22306,9 +22306,9 @@ async function resolveJob(project, ref) {
   if (matches.length === 1) return matches[0];
   const open3 = matches.filter((j) => !isFinished(j));
   if (open3.length === 1) return open3[0];
-  const list = matches.map((j) => `  ${j.id}  ${j.state}  ${j.title}`).join("\n");
+  const list2 = matches.map((j) => `  ${j.id}  ${j.state}  ${j.title}`).join("\n");
   throw refused(`"${ref}" matches several jobs; use the job ID:
-${list}`);
+${list2}`);
 }
 
 // src/branches.ts
@@ -22341,11 +22341,11 @@ async function checkBranches(project, names, opts = {}) {
     }
     if (seen.some((s) => overlaps(s, name))) add(name, "duplicate", `${name} clashes with another slice's branch name`);
     seen.push(name);
-    for (const [where, list, kind] of [
+    for (const [where, list2, kind] of [
       ["locally", local, "exists-local"],
       [`on ${remote}`, remoteNames, "exists-remote"]
     ]) {
-      const hit = list.find((e) => overlaps(e, name));
+      const hit = list2.find((e) => overlaps(e, name));
       if (!hit) continue;
       if (hit === name) add(name, kind, `branch ${name} already exists ${where}; choose another name`);
       else add(name, "conflict", `branch ${name} cannot be created: ${hit} exists ${where} and git cannot hold both names`);
@@ -23120,9 +23120,9 @@ var approveCommand = {
       );
       if (waiting.length === 0) throw refused("nothing is waiting for approval");
       if (waiting.length > 1) {
-        const list = waiting.map((j) => `  ${j.id}  ${j.state}  ${j.title}`).join("\n");
+        const list2 = waiting.map((j) => `  ${j.id}  ${j.state}  ${j.title}`).join("\n");
         throw refused(`several jobs are waiting for approval; name one:
-${list}`);
+${list2}`);
       }
       found = waiting[0];
     } else {
@@ -23222,16 +23222,16 @@ ${dirty}`;
     const messages = await gitOut(dir, ["log", "--format=%B%x00", `${slice.headCommit}..${head}`]) ?? "";
     return messages.includes(job.id) ? `a commit message contains the job ID ${job.id}; reword it (the job ID never appears in commits)` : null;
   };
-  const why = await problem();
-  if (why !== null) {
+  const why2 = await problem();
+  if (why2 !== null) {
     await mkdir10(sliceDir, { recursive: true });
     if (!existsSync4(marker)) {
       await writeFile8(marker, "1\n");
-      throw refused(`the fix of slice ${n} is not finished: ${why} (the agent gets one more run)`);
+      throw refused(`the fix of slice ${n} is not finished: ${why2} (the agent gets one more run)`);
     }
     await rm5(marker, { force: true });
-    await blockJob(project, job, `The fix of slice ${n} could not be finished after a retry: ${why}.`, "Look at the worktree, then answer with /vost:answer.");
-    throw blocked(`the fix of slice ${n} is not finished: ${why}; the job is blocked`);
+    await blockJob(project, job, `The fix of slice ${n} could not be finished after a retry: ${why2}.`, "Look at the worktree, then answer with /vost:answer.");
+    throw blocked(`the fix of slice ${n} is not finished: ${why2}; the job is blocked`);
   }
   await rm5(marker, { force: true });
   return updateJob(project, job.id, (j) => ({
@@ -23579,11 +23579,12 @@ import { fileURLToPath } from "node:url";
 import { join as join17 } from "node:path";
 
 // src/restack.ts
-import { existsSync as existsSync5 } from "node:fs";
+import { existsSync as existsSync6 } from "node:fs";
 import { readFile as readFile10, rm as rm6, writeFile as writeFile9 } from "node:fs/promises";
 import { join as join15 } from "node:path";
 
 // src/stack.ts
+import { existsSync as existsSync5 } from "node:fs";
 var EXIT_REASONS = {
   2: "not-in-stack",
   3: "conflict",
@@ -23615,9 +23616,59 @@ async function ghStack(cwd, args, opts = {}, accept = []) {
       await nap(opts);
       continue;
     }
-    const why = (r.stderr || r.stdout || r.spawnError || "").trim();
-    throw new StackError(reasonOf(r.code), `gh stack ${args.join(" ")} failed (${r.code === null ? "did not run" : `exit ${r.code}`}, ${reasonOf(r.code)})${why ? `: ${why}` : ""}`, r.code);
+    const why2 = (r.stderr || r.stdout || r.spawnError || "").trim();
+    throw new StackError(reasonOf(r.code), `gh stack ${args.join(" ")} failed (${r.code === null ? "did not run" : `exit ${r.code}`}, ${reasonOf(r.code)})${why2 ? `: ${why2}` : ""}`, r.code);
   }
+}
+function parseStackView(text) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new StackError("bad-output", "gh stack view --json did not print valid JSON");
+  }
+  const obj = raw ?? {};
+  const list2 = Array.isArray(raw) ? raw : obj.branches ?? obj.stack ?? obj.prs;
+  if (!Array.isArray(list2)) throw new StackError("bad-output", "gh stack view --json has no list of branches");
+  const names = list2.map((b) => typeof b === "string" ? b : String(b?.name ?? b?.branch ?? b?.head ?? ""));
+  if (names.some((n) => n === "")) throw new StackError("bad-output", "gh stack view --json has a branch without a name");
+  const trunk = obj.trunk ?? obj.base;
+  const base = typeof trunk === "string" ? trunk : trunk && typeof trunk.name === "string" ? trunk.name : null;
+  return { base, branches: names };
+}
+async function viewStack(cwd, opts = {}) {
+  const r = await ghStack(cwd, ["view", "--json"], opts);
+  return parseStackView(r.stdout);
+}
+var same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+async function initStack(project, job, opts = {}) {
+  const branches = [...job.slices].sort((a, b) => a.n - b.n).map((s) => s.branch);
+  const first = job.slices.find((s) => s.n === 1);
+  const dir = first && existsSync5(worktreePath(project, first)) ? worktreePath(project, first) : project.root;
+  try {
+    const view = await viewStack(dir, opts);
+    if (same(view.branches, branches)) return;
+    throw new StackError("wrong-order", `the stack is [${view.branches.join(", ")}] but the slices are [${branches.join(", ")}]; fix the stack (gh stack unstack, then run again) before publishing`);
+  } catch (e) {
+    if (!(e instanceof StackError) || e.reason !== "not-in-stack") await blockOn9(project, job, e);
+  }
+  try {
+    await ghStack(dir, ["init", "--base", job.base, ...branches], opts);
+  } catch (e) {
+    await blockOn9(project, job, e);
+  }
+}
+async function blockOn9(project, job, e) {
+  if (e instanceof StackError && e.reason === "not-enabled") {
+    await blockJob(
+      project,
+      job,
+      "GitHub reports that stacked PRs are not enabled for this repository (gh stack exit code 9).",
+      "Ask the repository admin to enable stacked pull requests (repository settings, then pull requests), then answer with /vost:answer to try again."
+    );
+    throw blocked("stacked PRs are not enabled for this repository; the job is blocked");
+  }
+  throw e;
 }
 
 // src/restack.ts
@@ -23646,10 +23697,10 @@ async function chain(project, job, n) {
 async function conflictAt(project, job, n) {
   for (const s of [...job.slices].filter((x) => x.n >= n).sort((a, b) => a.n - b.n)) {
     const dir = worktreePath(project, s);
-    if (!existsSync5(dir)) continue;
+    if (!existsSync6(dir)) continue;
     const files = await gitOut(dir, ["diff", "--name-only", "--diff-filter=U"]) ?? "";
     const gitPath = await gitOut(dir, ["rev-parse", "--path-format=absolute", "--git-path", "rebase-merge"]);
-    if (files !== "" || gitPath !== null && existsSync5(gitPath)) return { worktree: dir, files: files === "" ? [] : files.split("\n") };
+    if (files !== "" || gitPath !== null && existsSync6(gitPath)) return { worktree: dir, files: files === "" ? [] : files.split("\n") };
   }
   return null;
 }
@@ -23710,11 +23761,11 @@ async function restack(project, found, n, mode, opts = {}) {
 ${status}`);
   }
   if (dirty.length > 0) {
-    const list = dirty.join("\n");
-    if (!existsSync5(refusals)) {
+    const list2 = dirty.join("\n");
+    if (!existsSync6(refusals)) {
       await writeFile9(refusals, "1\n");
       throw refused(`restack of slice ${n} refused, nothing moved; commit or discard the uncommitted changes first:
-${list}`);
+${list2}`);
     }
     await rm6(refusals, { force: true });
     await blockJob(
@@ -23722,7 +23773,7 @@ ${list}`);
       job,
       `Restacking slice ${n} was refused twice because these worktrees have uncommitted changes (a leftover or untracked file?):
 
-${list}`,
+${list2}`,
       "Commit or delete those changes, then answer with /vost:answer to restack again."
     );
     throw blocked(`restack of slice ${n} refused twice: dirty worktree(s); the job is blocked`);
@@ -23735,7 +23786,7 @@ ${list}`,
 }
 
 // src/reviews.ts
-import { existsSync as existsSync6 } from "node:fs";
+import { existsSync as existsSync7 } from "node:fs";
 import { appendFile as appendFile6, mkdir as mkdir11, readFile as readFile11, readdir as readdir4, rm as rm7, writeFile as writeFile10 } from "node:fs/promises";
 import { join as join16 } from "node:path";
 var SEVERITIES = ["critical", "important", "minor"];
@@ -23759,7 +23810,7 @@ function selectReviewers(job) {
 var reviewerModel = (config2, name) => config2.reviewers[name.slice("reviewer-".length)];
 async function reviewsDone(project, job) {
   const dir = reviewsDir(project, job, reviewRound(job));
-  return selectReviewers(job).filter((name) => existsSync6(join16(dir, `${name}.json`)));
+  return selectReviewers(job).filter((name) => existsSync7(join16(dir, `${name}.json`)));
 }
 async function readReview(file2, job) {
   let raw;
@@ -23780,7 +23831,7 @@ async function collectReviews(project, job) {
   const dir = reviewsDir(project, job, reviewRound(job));
   await mkdir11(dir, { recursive: true });
   const names = selectReviewers(job);
-  const missing = names.filter((n) => !existsSync6(join16(dir, `${n}.json`)));
+  const missing = names.filter((n) => !existsSync7(join16(dir, `${n}.json`)));
   if (missing.length > 0) return { status: "waiting", missing };
   const reviews = [];
   for (const name of names) {
@@ -23788,7 +23839,7 @@ async function collectReviews(project, job) {
     if ("problem" in result) {
       const retry = join16(dir, `${name}.retry`);
       await rm7(join16(dir, `${name}.json`), { force: true });
-      if (existsSync6(retry)) {
+      if (existsSync7(retry)) {
         await blockJob(
           project,
           job,
@@ -23899,8 +23950,8 @@ function reviewerPrompt(env, job, name) {
   const dir = jobDir(env.project, job.id);
   const round = reviewRound(job);
   const rdir = reviewsDir(env.project, job, round);
-  const ordered = [...job.slices].sort((a, b) => a.n - b.n);
-  const top = ordered.at(-1);
+  const ordered2 = [...job.slices].sort((a, b) => a.n - b.n);
+  const top = ordered2.at(-1);
   return [
     ...header(env, job, top, `whole stack, ${job.slices.length} slice(s)`),
     `Round: ${round}`,
@@ -23909,7 +23960,7 @@ function reviewerPrompt(env, job, name) {
     `Plan: ${join17(dir, "plan.md")}`,
     `Ledger: ${join17(dir, "ledger.md")}`,
     "Slices, bottom first:",
-    ...ordered.map((s) => `- ${s.n}: ${s.title}; branch ${s.branch}; worktree ${worktreePath(env.project, s)}; commits ${s.parentCommit ?? "?"}..${s.headCommit ?? "?"}${s.surfaces.length ? `; surfaces ${s.surfaces.join(", ")}` : ""}`),
+    ...ordered2.map((s) => `- ${s.n}: ${s.title}; branch ${s.branch}; worktree ${worktreePath(env.project, s)}; commits ${s.parentCommit ?? "?"}..${s.headCommit ?? "?"}${s.surfaces.length ? `; surfaces ${s.surfaces.join(", ")}` : ""}`),
     `Result file: ${join17(rdir, `${name}.json`)}`,
     `Readable report: ${join17(rdir, `${name}.md`)}`,
     `If ${join17(rdir, `${name}.feedback.md`)} exists, your last result was refused for the reason it gives: read it first and write the result file again.`,
@@ -24000,7 +24051,8 @@ function nextActions(jobs, config2, running, env) {
     } else if (job.state === "reviewing") {
       for (const action of reviewActions(env, job, config2)) if (!inFlight.has(action.key)) out.push(action);
     } else if (job.state === "publishing") {
-      out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `${job.state} is not part of this release` });
+      const key = `publish:${job.id}`;
+      if (!inFlight.has(key)) out.push({ key, jobId: job.id, kind: "cli", args: ["publish", job.id] });
     }
   }
   return out;
@@ -24068,6 +24120,226 @@ parent: ${slice.parentCommit}
   }
 };
 
+// src/publish.ts
+import { existsSync as existsSync8 } from "node:fs";
+
+// src/prBody.ts
+import { readFile as readFile12 } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname as dirname7, join as join19 } from "node:path";
+var ZWJ = "\u200D";
+function prTitle(project, job, slice) {
+  const title = scrub(project, job, slice.title.replace(/\s+/g, " ").trim());
+  return job.source.ticket ? `${job.source.ticket}: ${title}` : title;
+}
+var escapeMentions = (text) => text.replace(/@(?=[A-Za-z0-9_])/g, `@${ZWJ}`);
+function scrub(project, job, text) {
+  const roots = [join19(dirname7(project.root), `.worktrees-${project.name}`), project.root, homedir()].filter((p) => p.length > 1).sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const r of roots) out = out.split(r).join("<local path>");
+  out = out.split(job.id).join("(job)");
+  out = out.replace(/\/(?:Users|home|private|tmp|var|root)\/[^\s`'")\]]+/g, "<local path>");
+  out = out.replace(/\.vost\b/g, "(factory)");
+  return escapeMentions(out);
+}
+function ledgerNotes(ledger, n) {
+  const notes = { rulings: [], deferred: [] };
+  let current = null;
+  const clean = (l) => l.replace(/^\s*(?:[-*]\s+)?/, "").trim();
+  for (const line of ledger.split("\n")) {
+    const heading = /^#{1,6}\s/.test(line);
+    if (heading) {
+      const m = /^#\s+Slice\s+(\d+)\s*:/.exec(line);
+      current = m ? Number(m[1]) : null;
+      continue;
+    }
+    const minor = /^\s*[-*]\s+slice\s+(\d+),\s+minor:\s*(.+)$/.exec(line);
+    if (minor) {
+      if (Number(minor[1]) === n) notes.deferred.push(minor[2].trim());
+      continue;
+    }
+    if (current !== n) continue;
+    if (/Ruling:/.test(line)) notes.rulings.push(clean(line));
+    else if (/minor \(deferred\)/i.test(line)) notes.deferred.push(clean(line));
+  }
+  return notes;
+}
+var list = (items, none) => items.length > 0 ? items.map((i) => `- ${i}`).join("\n") : none;
+async function checkLines(project, job, slice) {
+  if (!slice.gate || slice.gateLog === null) return [];
+  try {
+    const raw = JSON.parse(await readFile12(join19(jobDir(project, job.id), "slices", String(slice.n), `gate-${slice.gateLog}.json`), "utf8"));
+    return (raw.checks ?? []).map((c) => `${c.name}: ${c.outcome === "pass" ? "passed" : c.outcome}`);
+  } catch {
+    return [];
+  }
+}
+async function prBody(project, job, slice) {
+  const ledger = await readFile12(join19(jobDir(project, job.id), "ledger.md"), "utf8").catch(() => "");
+  const notes = ledgerNotes(ledger, slice.n);
+  const subjects = slice.parentCommit && slice.headCommit ? await gitOut(worktreePath(project, slice), ["log", "--reverse", "--format=%s", `${slice.parentCommit}..${slice.headCommit}`]) ?? "" : "";
+  const commits = subjects.split("\n").filter(Boolean);
+  const checks = await checkLines(project, job, slice);
+  const total = job.slices.length;
+  const sections = [
+    `## What changed
+
+${slice.title}${total > 1 ? ` (slice ${slice.n} of ${total} of "${job.title}")` : ""}
+
+${list(commits, "")}`.trimEnd(),
+    ...job.source.type === "linear" && job.source.ref.startsWith("https://linear.app/") ? [`## Requirements
+
+[${job.source.ticket ?? "Linear issue"}](${job.source.ref})`] : [],
+    `## Checks
+
+${list(checks, "No check results were recorded.")}`,
+    `## Decisions made during implementation
+
+${list(notes.rulings, "None.")}`,
+    `## Deferred minor findings
+
+${list(notes.deferred, "None.")}`
+  ];
+  return `${scrub(project, job, sections.join("\n\n"))}
+`;
+}
+
+// src/publish.ts
+var FIELDS = "number,url,isDraft,baseRefName,headRefName,state";
+var gh = (cwd, args, opts, input2) => run(ghBinary(opts), args, { cwd, input: input2, timeoutMs: 12e4 });
+var why = (r) => (r.stderr || r.stdout || r.spawnError || "").trim();
+async function viewPr(cwd, branch, opts) {
+  const r = await gh(cwd, ["pr", "view", branch, "--json", FIELDS], opts);
+  if (r.code !== 0) {
+    if (/no pull requests? found/i.test(r.stderr + r.stdout)) return null;
+    throw new StackError("api", `gh pr view ${branch} failed: ${why(r)}`, r.code);
+  }
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    throw new StackError("bad-output", `gh pr view ${branch} did not print valid JSON`);
+  }
+}
+var ordered = (job) => [...job.slices].sort((a, b) => a.n - b.n);
+async function reconcile(project, job, dir, opts, phase) {
+  const prs = /* @__PURE__ */ new Map();
+  const nonDraft = [];
+  for (const s of ordered(job)) {
+    const pr = await viewPr(dir, s.branch, opts);
+    if (!pr) continue;
+    if (pr.state !== "OPEN") throw refused(`the PR #${pr.number} of branch ${s.branch} is ${pr.state.toLowerCase()}, not open`);
+    prs.set(s.n, pr);
+    const saved = (await resolveJob(project, job.id)).slices.find((x) => x.n === s.n)?.pr;
+    if (saved?.number === pr.number) continue;
+    const createdByFactory = phase === "after";
+    if (createdByFactory && !pr.isDraft) nonDraft.push(pr);
+    await updateJob(project, job.id, (j) => ({ ...j, slices: j.slices.map((x) => x.n === s.n ? { ...x, pr: { number: pr.number, url: pr.url, createdByFactory } } : x) }));
+  }
+  return { prs, nonDraft };
+}
+async function blockNonDraft(project, job, nonDraft, original) {
+  await blockJob(
+    project,
+    job,
+    `New PR(s) ${nonDraft.map((p) => `#${p.number}`).join(", ")} were opened as ready for review, not as drafts.`,
+    "Mark them as drafts on GitHub (or close them), then answer with /vost:answer to continue publishing."
+  );
+  throw blocked(`a new PR is not a draft; the job is blocked${original instanceof Error ? ` (the submit also failed: ${original.message})` : ""}`);
+}
+async function preconditions(project, job) {
+  if (job.state !== "publishing") throw refused(`job ${job.id} is in state ${job.state}, not publishing`);
+  if (job.slices.length === 0) throw refused(`job ${job.id} has no slices`);
+  const { sha256: sha2562 } = await loadConfig(project);
+  const stale = [];
+  for (const s of ordered(job)) {
+    const head = existsSync8(worktreePath(project, s)) ? await gitOut(worktreePath(project, s), ["rev-parse", "HEAD"]) : null;
+    if (s.state !== "passed" || !gateValid(s, sha2562) || head !== s.headCommit) stale.push(`slice ${s.n}`);
+  }
+  if (stale.length > 0) throw refused(`the gate result of ${stale.join(", ")} is out of date (or its worktree moved): run the gate again before publishing`);
+}
+async function submit(project, job, dir, opts) {
+  if (job.slices.length === 1) {
+    const { config: config2 } = await loadConfig(project);
+    const s = job.slices[0];
+    const push = await run("git", ["push", "-u", config2.remote, s.branch], { cwd: dir, timeoutMs: 12e4 });
+    if (push.code !== 0) throw blocked(`git push of ${s.branch} failed: ${why(push)}`);
+    const args = ["pr", "create", "--draft", "--base", job.base, "--head", s.branch, "--title", prTitle(project, job, s), "--body-file", "-"];
+    const r = await gh(dir, args, opts, await prBody(project, job, s));
+    if (r.code !== 0) throw new StackError("api", `gh pr create failed: ${why(r)}`, r.code);
+    return;
+  }
+  await initStack(project, job, opts);
+  await ghStack(dir, ["submit", "--auto"], opts);
+}
+async function publish(project, found, opts = {}) {
+  const job = await resolveJob(project, found.id);
+  await preconditions(project, job);
+  const slices = ordered(job);
+  const dir = worktreePath(project, slices[0]);
+  const before = (await reconcile(project, job, dir, opts, "before")).prs;
+  let failure2 = null;
+  if (slices.some((s) => !before.has(s.n))) {
+    try {
+      await submit(project, job, dir, opts);
+    } catch (e) {
+      failure2 = e;
+    }
+  }
+  let after;
+  try {
+    after = await reconcile(project, job, dir, opts, "after");
+  } catch (e) {
+    if (failure2 instanceof Error) {
+      failure2.message += ` (reading the PRs afterwards also failed: ${e instanceof Error ? e.message : String(e)})`;
+      throw failure2;
+    }
+    throw e;
+  }
+  const { prs, nonDraft } = after;
+  if (nonDraft.length > 0) await blockNonDraft(project, job, nonDraft, failure2);
+  if (failure2) throw failure2;
+  const missing = slices.filter((s) => !prs.has(s.n));
+  if (missing.length > 0) throw new StackError("bad-output", `no PR was found for ${missing.map((s) => s.branch).join(", ")} after submitting`);
+  const fresh = await resolveJob(project, job.id);
+  for (const s of slices) {
+    const pr = prs.get(s.n);
+    const r = await gh(dir, ["pr", "edit", String(pr.number), "--title", prTitle(project, fresh, s), "--body-file", "-"], opts, await prBody(project, fresh, s));
+    if (r.code !== 0) throw new StackError("api", `gh pr edit #${pr.number} failed: ${why(r)}`, r.code);
+  }
+  await verify(job, slices, dir, opts);
+  return updateJob(project, job.id, (j) => transition(j, "pr_review", { prsOpen: true }));
+}
+async function verify(job, slices, dir, opts) {
+  if (slices.length > 1) {
+    const view = await viewStack(dir, opts);
+    const want = slices.map((s) => s.branch);
+    if (view.branches.join("\n") !== want.join("\n")) throw new StackError("wrong-order", `the stack is [${view.branches.join(", ")}] but the slices are [${want.join(", ")}]`);
+  }
+  for (const [i, s] of slices.entries()) {
+    const pr = await viewPr(dir, s.branch, opts);
+    if (!pr) throw new StackError("bad-output", `the PR of ${s.branch} disappeared`);
+    const base = i === 0 ? job.base : slices[i - 1].branch;
+    if (pr.baseRefName !== base) throw new StackError("wrong-order", `PR #${pr.number} of ${s.branch} has base ${pr.baseRefName}, expected ${base}`);
+  }
+}
+
+// src/commands/publish.ts
+var publishCommand = {
+  usage: "<id>   push the branches and open draft PRs; safe to run again (exit 3 refused, 4 blocked)",
+  async run(args, ctx) {
+    if (args.length !== 1) throw usageError("usage: vost publish <id>");
+    const project = await findProject(ctx.cwd);
+    const job = await publish(project, await resolveJob(project, args[0]));
+    const prs = [...job.slices].sort((a, b) => a.n - b.n).map((s) => ({ slice: s.n, number: s.pr?.number ?? null, url: s.pr?.url ?? null }));
+    if (ctx.json) ctx.out(`${JSON.stringify({ id: job.id, state: job.state, prs })}
+`);
+    else ctx.err(`${job.id}: ${job.state}
+${prs.map((p) => `  slice ${p.slice}: ${p.url}
+`).join("")}`);
+    return 0;
+  }
+};
+
 // src/commands/restack.ts
 var restackCommand = {
   usage: "<id> <slice> [--continue|--abort]   rebase the slices above a changed slice (exit 0 done, 1 conflict, 4 blocked)",
@@ -24107,13 +24379,13 @@ async function finishReview(project, found) {
   if (outcome.status === "changes") {
     await ledgerMinor(project, job, outcome.minor);
     if (round >= config2.maxRounds) {
-      const list = outcome.blocking.map(describeFinding).join("\n");
+      const list2 = outcome.blocking.map(describeFinding).join("\n");
       const after2 = await blockJob(
         project,
         job,
         `The final review still has findings after round ${round} (maxRounds is ${config2.maxRounds}):
 
-${list}`,
+${list2}`,
         "Answer with /vost:answer to say what to do about these findings, or cancel or revise the job."
       );
       return { outcome, job: after2 };
@@ -24167,7 +24439,7 @@ var reviewStartCommand = {
 
 // src/commands/revise.ts
 import { appendFile as appendFile7 } from "node:fs/promises";
-import { join as join19 } from "node:path";
+import { join as join20 } from "node:path";
 var reviseCommand = {
   usage: "<id> [--to design]   send the design or plan back; the change request is read from stdin",
   async run(args, ctx) {
@@ -24192,22 +24464,22 @@ var reviseCommand = {
       return transition(j, to, {});
     });
     const at = (/* @__PURE__ */ new Date()).toISOString();
-    await appendFile7(join19(jobDir(project, job.id), "revisions.md"), `## ${at} (${found.state} -> ${to})
+    await appendFile7(join20(jobDir(project, job.id), "revisions.md"), `## ${at} (${found.state} -> ${to})
 
 ${text}
 
 `);
-    report(ctx, job, `${job.id}: sent back to ${to}; the request is in ${join19(jobDir(project, job.id), "revisions.md")}`);
+    report(ctx, job, `${job.id}: sent back to ${to}; the request is in ${join20(jobDir(project, job.id), "revisions.md")}`);
     return 0;
   }
 };
 
 // src/runner.ts
-import { mkdir as mkdir12, readFile as readFile12, rename as rename3, rm as rm8 } from "node:fs/promises";
-import { join as join20 } from "node:path";
+import { mkdir as mkdir12, readFile as readFile13, rename as rename3, rm as rm8 } from "node:fs/promises";
+import { join as join21 } from "node:path";
 var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 async function holder(project) {
-  const text = await readFile12(runnerLockPath(project), "utf8").catch(() => null);
+  const text = await readFile13(runnerLockPath(project), "utf8").catch(() => null);
   return text === null ? null : parseRunnerLock(text);
 }
 async function acquireRunner(project, sessionId, opts = {}) {
@@ -24224,7 +24496,7 @@ async function acquireRunner(project, sessionId, opts = {}) {
   }
   const mine = me;
   await mkdir12(project.vostDir, { recursive: true });
-  return withLock(join20(project.vostDir, "runner.guard"), async () => {
+  return withLock(join21(project.vostDir, "runner.guard"), async () => {
     const current = await holder(project);
     if (current && current.sessionId !== sessionId && await lockHolderAlive(current, procs)) {
       throw refused(`another /vost:run is active in this project: session ${current.sessionId}, process ${current.pid}, started ${current.startedAt}`);
@@ -24243,7 +24515,7 @@ async function acquireRunner(project, sessionId, opts = {}) {
 async function releaseRunner(project, sessionId, opts = {}) {
   const procs = opts.procs ?? realProcesses;
   await mkdir12(project.vostDir, { recursive: true });
-  return withLock(join20(project.vostDir, "runner.guard"), async () => {
+  return withLock(join21(project.vostDir, "runner.guard"), async () => {
     const current = await holder(project);
     if (current === null) return false;
     if (current.sessionId !== sessionId && await lockHolderAlive(current, procs)) {
@@ -24289,9 +24561,9 @@ var runnerStopCommand = {
 };
 
 // src/commands/slice-done.ts
-import { existsSync as existsSync7 } from "node:fs";
-import { readFile as readFile13, rm as rm9, writeFile as writeFile11, mkdir as mkdir13 } from "node:fs/promises";
-import { join as join21 } from "node:path";
+import { existsSync as existsSync9 } from "node:fs";
+import { readFile as readFile14, rm as rm9, writeFile as writeFile11, mkdir as mkdir13 } from "node:fs/promises";
+import { join as join22 } from "node:path";
 var ResultSchema = external_exports.strictObject({
   status: external_exports.enum(["ready", "blocked"]),
   tasks: external_exports.array(external_exports.number().int().min(1)),
@@ -24303,15 +24575,15 @@ var sliceOf2 = (job, n) => {
   return s;
 };
 async function plannedTasks(project, job, n) {
-  const text = await readFile13(docPath(project, job, "plan"), "utf8").catch(() => "");
+  const text = await readFile14(docPath(project, job, "plan"), "utf8").catch(() => "");
   const parsed = parsePlan(text);
   return Array.isArray(parsed) ? [] : parsed.slices.find((s) => s.n === n)?.tasks ?? [];
 }
 async function fail(project, job, n, sliceDir, reason) {
-  const marker = join21(sliceDir, "finish-failures");
-  if (!existsSync7(marker)) {
+  const marker = join22(sliceDir, "finish-failures");
+  if (!existsSync9(marker)) {
     await writeFile11(marker, "1\n");
-    await writeFile11(join21(sliceDir, "finish-feedback.md"), `# The CLI refused to finish slice ${n}
+    await writeFile11(join22(sliceDir, "finish-feedback.md"), `# The CLI refused to finish slice ${n}
 
 ${reason}
 `);
@@ -24332,7 +24604,7 @@ async function finishSlice(project, found, n) {
   if (slice.state !== "building") throw refused(`slice ${n} is in state ${slice.state}, not building`);
   if (slice.parentCommit === null) throw refused(`slice ${n} has not been prepared; run vost prepare first`);
   const { config: config2 } = await loadConfig(project);
-  const sliceDir = join21(jobDir(project, job.id), "slices", String(n));
+  const sliceDir = join22(jobDir(project, job.id), "slices", String(n));
   await mkdir13(sliceDir, { recursive: true });
   const dir = await ensureWorktree(project, job, n);
   const head = await gitOut(dir, ["rev-parse", "HEAD"]) ?? "";
@@ -24341,26 +24613,26 @@ async function finishSlice(project, found, n) {
     await blockJob(
       project,
       job,
-      `Slice ${n} failed the gate ${slice.attempt} times (maxRounds is ${config2.maxRounds}${slice.extraRounds ? `, plus ${slice.extraRounds} granted` : ""}). The last log is ${join21(sliceDir, `gate-${slice.gateLog ?? slice.attempt}.log`)}.`,
+      `Slice ${n} failed the gate ${slice.attempt} times (maxRounds is ${config2.maxRounds}${slice.extraRounds ? `, plus ${slice.extraRounds} granted` : ""}). The last log is ${join22(sliceDir, `gate-${slice.gateLog ?? slice.attempt}.log`)}.`,
       "Answering with /vost:answer grants exactly one more round for this slice (give the lead guidance in the answer); if that round fails too, the job is blocked again. Or cancel or revise the job."
     );
     throw blocked(`slice ${n} used all ${config2.maxRounds} rounds; the job is blocked`);
   }
   let result;
   try {
-    result = ResultSchema.parse(JSON.parse(await readFile13(join21(sliceDir, "result.json"), "utf8")));
+    result = ResultSchema.parse(JSON.parse(await readFile14(join22(sliceDir, "result.json"), "utf8")));
   } catch (e) {
-    const why = e instanceof external_exports.ZodError ? "invalid" : "missing or not valid JSON";
-    return fail(project, job, n, sliceDir, `${join21(sliceDir, "result.json")} is ${why}; write {"status":"ready"|"blocked","tasks":[...]} there`);
+    const why2 = e instanceof external_exports.ZodError ? "invalid" : "missing or not valid JSON";
+    return fail(project, job, n, sliceDir, `${join22(sliceDir, "result.json")} is ${why2}; write {"status":"ready"|"blocked","tasks":[...]} there`);
   }
   if (result.status === "blocked") {
     const question = result.question?.trim() || "The slice-lead reported blocked without a question; read ledger.md in the job folder.";
     await blockJob(project, job, `The slice-lead of slice ${n} cannot continue.`, question);
-    await rm9(join21(sliceDir, "result.json"), { force: true });
+    await rm9(join22(sliceDir, "result.json"), { force: true });
     return slice;
   }
   const planned = await plannedTasks(project, job, n);
-  const missing = planned.filter((k) => !existsSync7(join21(sliceDir, `task-${k}-report.md`)) || !result.tasks.includes(k));
+  const missing = planned.filter((k) => !existsSync9(join22(sliceDir, `task-${k}-report.md`)) || !result.tasks.includes(k));
   if (planned.length === 0) return fail(project, job, n, sliceDir, "plan.md no longer lists this slice's tasks");
   if (missing.length > 0) return fail(project, job, n, sliceDir, `no report or no result entry for task(s) ${missing.join(", ")}`);
   const dirty = await gitOut(dir, ["status", "--porcelain"]);
@@ -24380,9 +24652,9 @@ ${dirty}`);
     ...j,
     slices: j.slices.map((s) => s.n === n ? { ...s, state: "gating", headCommit: head } : s)
   }));
-  await rm9(join21(sliceDir, "finish-failures"), { force: true });
-  await rm9(join21(sliceDir, "finish-feedback.md"), { force: true });
-  await rm9(join21(sliceDir, "result.json"), { force: true });
+  await rm9(join22(sliceDir, "finish-failures"), { force: true });
+  await rm9(join22(sliceDir, "finish-feedback.md"), { force: true });
+  await rm9(join22(sliceDir, "result.json"), { force: true });
   return sliceOf2(updated, n);
 }
 var sliceDoneCommand = {
@@ -24410,7 +24682,7 @@ var sliceDoneCommand = {
 };
 
 // src/start.ts
-import { join as join22 } from "node:path";
+import { join as join23 } from "node:path";
 var HOLDS_SLOT2 = ["building", "reviewing", "publishing"];
 async function startJob(project, found) {
   if (found.state !== "queued") throw refused(`job ${found.id} is in state ${found.state}, not queued`);
@@ -24420,7 +24692,7 @@ async function startJob(project, found) {
   const result = await baseline(project, found);
   if (result.verdict !== "pass") throw blocked(`the baseline checks on ${config2.base} did not pass; job ${found.id} is blocked`);
   const facts = await documentFacts(project, found);
-  return withLock(join22(project.vostDir, "slots.lock"), async () => {
+  return withLock(join23(project.vostDir, "slots.lock"), async () => {
     const slotFree = await slots() < config2.concurrency;
     return updateJob(project, found.id, (j) => {
       if (j.state !== "queued") throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
@@ -24505,7 +24777,7 @@ ${" ".repeat(44)}-> ${w}` : ""}
 };
 
 // src/commands/submit.ts
-import { readFile as readFile14 } from "node:fs/promises";
+import { readFile as readFile15 } from "node:fs/promises";
 var submitCommand = {
   usage: "<id>   send the finished design (or plan) for your approval",
   async run(args, ctx) {
@@ -24516,7 +24788,7 @@ var submitCommand = {
     if (!to) throw refused(`nothing to submit: job ${found.id} is in state ${found.state}`);
     let slices = null;
     if (found.state === "plan") {
-      const text = await readFile14(docPath(project, found, "plan"), "utf8").catch(() => null);
+      const text = await readFile15(docPath(project, found, "plan"), "utf8").catch(() => null);
       if (text === null) throw refused("plan.md does not exist");
       const parsed = parsePlan(text);
       if (Array.isArray(parsed)) throw refused(`plan.md is invalid:
@@ -24560,6 +24832,7 @@ var commands = {
   "fix-done": fixDoneCommand,
   "review-start": reviewStartCommand,
   "review-done": reviewDoneCommand,
+  publish: publishCommand,
   "runner-start": runnerStartCommand,
   "runner-stop": runnerStopCommand
 };

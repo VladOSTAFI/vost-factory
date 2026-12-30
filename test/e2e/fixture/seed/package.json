@@ -1,0 +1,6 @@
+{
+  "name": "vost-e2e-sandbox",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}

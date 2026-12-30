@@ -12,6 +12,7 @@ import { gateCommand } from "./commands/gate.js";
 import { hookCommand } from "./commands/hook.js";
 import { nextCommand } from "./commands/next.js";
 import { prepareCommand } from "./commands/prepare.js";
+import { publishCommand } from "./commands/publish.js";
 import { restackCommand } from "./commands/restack.js";
 import { reviewDoneCommand } from "./commands/review-done.js";
 import { reviewStartCommand } from "./commands/review-start.js";
@@ -54,6 +55,7 @@ export const commands: Record<string, Command> = {
   "fix-done": fixDoneCommand,
   "review-start": reviewStartCommand,
   "review-done": reviewDoneCommand,
+  publish: publishCommand,
   "runner-start": runnerStartCommand,
   "runner-stop": runnerStopCommand,
 };

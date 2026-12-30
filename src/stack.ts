@@ -57,7 +57,7 @@ export const MAX_RETRIES = 3;
 
 export type StackView = { base: string | null; branches: string[] };
 
-const ghBinary = (o: StackOpts) => o.gh ?? process.env.VOST_GH ?? "gh";
+export const ghBinary = (o: StackOpts) => o.gh ?? process.env.VOST_GH ?? "gh";
 const nap = (o: StackOpts) => (o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(o.pauseMs ?? 2000);
 
 export const reasonOf = (code: number | null): StackReason => (code === null ? "spawn" : ((EXIT_REASONS as Record<number, StackReason>)[code] ?? "unknown"));

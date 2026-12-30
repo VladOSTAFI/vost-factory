@@ -53,7 +53,7 @@ export const SliceSchema = z.strictObject({
     })
     .nullable()
     .default(null),
-  pr: z.strictObject({ number: z.number().int(), url: z.string() }).nullable().default(null),
+  pr: z.strictObject({ number: z.number().int(), url: z.string(), createdByFactory: z.boolean().optional() }).nullable().default(null),
 });
 export type Slice = z.output<typeof SliceSchema>;
 

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "base": "main",
+  "remote": "origin",
+  "concurrency": 1,
+  "maxRounds": 2,
+  "setup": [],
+  "checks": [{ "name": "test", "run": "npm test --silent", "timeoutSec": 120 }],
+  "protectedPaths": [".github/workflows/**"]
+}

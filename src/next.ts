@@ -219,7 +219,8 @@ export function nextActions(jobs: Job[], config: Config, running: string[], env:
     } else if (job.state === "reviewing") {
       for (const action of reviewActions(env, job, config)) if (!inFlight.has(action.key)) out.push(action);
     } else if (job.state === "publishing") {
-      out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `${job.state} is not part of this release` });
+      const key = `publish:${job.id}`;
+      if (!inFlight.has(key)) out.push({ key, jobId: job.id, kind: "cli", args: ["publish", job.id] });
     }
   }
   return out;
