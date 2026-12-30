@@ -15,8 +15,17 @@ const get = (name: string) => agents.find((a) => a.front.name === name)!;
 const SUPPORTED = ["name", "description", "tools", "model", "color"];
 
 describe("agents", () => {
-  it("the three build agents exist", () => {
-    expect(agents.map((a) => a.front.name).sort()).toEqual(["implementer", "slice-lead", "task-reviewer"]);
+  it("the build agents and the three final reviewers exist", () => {
+    expect(agents.map((a) => a.front.name).sort()).toEqual(["implementer", "reviewer-code", "reviewer-security", "reviewer-ui", "slice-lead", "task-reviewer"]);
+  });
+
+  it("final reviewers cannot edit or nest, and may write only their two files", () => {
+    for (const name of ["reviewer-code", "reviewer-security", "reviewer-ui"]) {
+      expect(get(name).tools, name).not.toContain("Agent");
+      expect(get(name).tools, name).not.toContain("Edit");
+      expect(get(name).text, name).toMatch(/Write tool is for two files only/);
+      expect(get(name).text, name).toContain('"verdict"');
+    }
   });
 
   it("agent files use only supported frontmatter keys", () => {

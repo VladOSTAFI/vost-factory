@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// Fake `gh` for tests. Never talks to GitHub.
+//
+// Environment:
+//   FAKE_GH_LOG     file; every call is appended as one JSON line {args, cwd}
+//   FAKE_GH_SCRIPT  file; JSON array of rules {match, code, stdout, stderr, times}. The first rule whose
+//                   `match` is a prefix of the arguments (joined by spaces) answers; `times` counts it down.
+//   FAKE_GH_STACK   file; the recorded stack {base, branches}. Without a matching rule the fake behaves like
+//                   a small gh-stack: init, view --json, and rebase --upstack --no-trunk / --continue / --abort
+//                   implemented with real `git rebase --onto` in the worktree of each upper branch.
+//                   Exit codes follow the gh-stack README: 2 not in a stack, 3 rebase conflict.
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+
+const args = process.argv.slice(2);
+const cwd = process.cwd();
+const env = process.env;
+if (env.FAKE_GH_LOG) fs.appendFileSync(env.FAKE_GH_LOG, `${JSON.stringify({ args, cwd })}\n`);
+
+const out = (s) => process.stdout.write(s);
+const err = (s) => process.stderr.write(s);
+const done = (code) => process.exit(code);
+
+if (env.FAKE_GH_SCRIPT && fs.existsSync(env.FAKE_GH_SCRIPT)) {
+  const rules = JSON.parse(fs.readFileSync(env.FAKE_GH_SCRIPT, "utf8"));
+  const line = args.join(" ");
+  const i = rules.findIndex((r) => line.startsWith(r.match));
+  if (i >= 0) {
+    const r = rules[i];
+    if (r.times !== undefined && --r.times <= 0) rules.splice(i, 1);
+    fs.writeFileSync(env.FAKE_GH_SCRIPT, JSON.stringify(rules));
+    out(r.stdout ?? "");
+    err(r.stderr ?? "");
+    done(r.code ?? 0);
+  }
+}
+
+const git = (dir, ...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8", env: { ...env, GIT_EDITOR: "true" } });
+const gitOut = (dir, ...a) => {
+  const r = git(dir, ...a);
+  return r.status === 0 ? r.stdout.trim() : null;
+};
+const stackFile = env.FAKE_GH_STACK;
+const stateFile = stackFile ? `${stackFile}.rebase` : null;
+const readJson = (f) => (f && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null);
+
+if (args[0] !== "stack") {
+  err(`fake gh: unsupported command ${args.join(" ")}\n`);
+  done(1);
+}
+const sub = args[1];
+
+if (sub === "init") {
+  const base = args[args.indexOf("--base") + 1];
+  const branches = args.slice(2).filter((a, i, all) => !a.startsWith("--") && all[i - 1] !== "--base");
+  fs.writeFileSync(stackFile, JSON.stringify({ base, branches }));
+  done(0);
+}
+if (sub === "view") {
+  const stack = readJson(stackFile);
+  if (!stack) {
+    err("not in a stack\n");
+    done(2);
+  }
+  out(`${JSON.stringify({ trunk: { name: stack.base }, branches: stack.branches.map((name) => ({ name })) })}\n`);
+  done(0);
+}
+if (sub !== "rebase") {
+  err(`fake gh: unsupported stack command ${sub}\n`);
+  done(5);
+}
+
+const stack = readJson(stackFile);
+if (!stack) {
+  err("not in a stack\n");
+  done(2);
+}
+let worktrees = {};
+{
+  const listing = git(cwd, "worktree", "list", "--porcelain").stdout.split("\n");
+  let path = null;
+  for (const l of listing) {
+    if (l.startsWith("worktree ")) path = l.slice(9);
+    else if (l.startsWith("branch refs/heads/") && path) worktrees[l.slice(18)] = path;
+  }
+}
+const saved = readJson(stateFile);
+// a worktree in the middle of a rebase is detached, so the map of an interrupted rebase comes from the state file
+if (saved) worktrees = saved.worktrees;
+const inProgress = (dir) => {
+  const p = gitOut(dir, "rev-parse", "--git-path", "rebase-merge");
+  return p !== null && fs.existsSync(path.resolve(dir, p));
+};
+
+function loop(state) {
+  while (state.remaining.length > 0) {
+    const b = state.remaining[0];
+    const i = stack.branches.indexOf(b);
+    const lower = stack.branches[i - 1];
+    const oldBase = i - 1 === state.startIndex ? state.forkPoint : state.tips[lower];
+    const newBase = gitOut(cwd, "rev-parse", lower);
+    const r = git(worktrees[b], "rebase", "--onto", newBase, oldBase, b);
+    if (r.status !== 0) {
+      state.current = b;
+      fs.writeFileSync(stateFile, JSON.stringify(state));
+      err(`CONFLICT while rebasing ${b}\n${r.stderr}`);
+      done(3);
+    }
+    state.remaining.shift();
+    state.current = null;
+  }
+  fs.rmSync(stateFile, { force: true });
+  done(0);
+}
+
+if (args.includes("--abort")) {
+  const state = readJson(stateFile);
+  if (!state) {
+    err("no rebase in progress\n");
+    done(1);
+  }
+  for (const b of Object.keys(state.tips)) {
+    if (inProgress(worktrees[b])) git(worktrees[b], "rebase", "--abort");
+    if (gitOut(worktrees[b], "rev-parse", "HEAD") !== state.tips[b]) git(worktrees[b], "reset", "--hard", state.tips[b]);
+  }
+  fs.rmSync(stateFile, { force: true });
+  done(0);
+}
+if (args.includes("--continue")) {
+  const state = readJson(stateFile);
+  if (!state || !state.current) {
+    err("no rebase in progress\n");
+    done(7);
+  }
+  const r = git(worktrees[state.current], "rebase", "--continue");
+  if (r.status !== 0) {
+    err(`CONFLICT still unresolved in ${state.current}\n${r.stderr}`);
+    done(3);
+  }
+  state.remaining.shift();
+  state.current = null;
+  loop(state);
+}
+
+if (readJson(stateFile)) {
+  err("a rebase is already in progress\n");
+  done(7);
+}
+const current = gitOut(cwd, "rev-parse", "--abbrev-ref", "HEAD");
+const idx = stack.branches.indexOf(current);
+if (idx < 0) {
+  err(`${current} is not part of the stack\n`);
+  done(2);
+}
+const uppers = stack.branches.slice(idx + 1);
+for (const b of uppers) {
+  if (!worktrees[b]) {
+    err(`no worktree for ${b}\n`);
+    done(1);
+  }
+  if (gitOut(worktrees[b], "status", "--porcelain")) {
+    err(`worktree of ${b} has uncommitted changes\n`);
+    done(1);
+  }
+}
+const tips = {};
+for (const b of uppers) tips[b] = gitOut(worktrees[b], "rev-parse", "HEAD");
+const first = uppers[0];
+if (!first) done(0);
+const forkPoint = gitOut(cwd, "merge-base", first, current);
+loop({ tips, remaining: uppers, current: null, startIndex: idx, forkPoint, worktrees });

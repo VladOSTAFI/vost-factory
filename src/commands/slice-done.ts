@@ -77,7 +77,7 @@ export async function finishSlice(project: Project, found: Job, n: number): Prom
     await blockJob(
       project,
       job,
-      `Slice ${n} failed the gate ${slice.attempt} times (maxRounds is ${config.maxRounds}${slice.extraRounds ? `, plus ${slice.extraRounds} granted` : ""}). The last log is ${join(sliceDir, `gate-${slice.attempt}.log`)}.`,
+      `Slice ${n} failed the gate ${slice.attempt} times (maxRounds is ${config.maxRounds}${slice.extraRounds ? `, plus ${slice.extraRounds} granted` : ""}). The last log is ${join(sliceDir, `gate-${slice.gateLog ?? slice.attempt}.log`)}.`,
       "Answering with /vost:answer grants exactly one more round for this slice (give the lead guidance in the answer); if that round fails too, the job is blocked again. Or cancel or revise the job.",
     );
     throw blocked(`slice ${n} used all ${config.maxRounds} rounds; the job is blocked`);

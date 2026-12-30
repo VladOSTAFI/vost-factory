@@ -105,3 +105,66 @@ describe("nextActions", () => {
     expect(nextActions([job(1, "building", passed)], cfg(), [], env)[0]).toMatchObject({ kind: "waiting" });
   });
 });
+
+describe("fix loop", () => {
+  const sha = (c: string) => c.repeat(40);
+  const gate = (commit: string, parent: string) => ({ verdict: "pass" as const, commit, parent, configSha256: "c" });
+  const stacked = (over: Record<number, Record<string, unknown>> = {}) =>
+    [1, 2, 3].map((n) => {
+      const parent = n === 1 ? sha("0") : sha(String(n - 1));
+      const head = sha(String(n));
+      return slice(n, { state: "passed", parentCommit: parent, headCommit: head, gate: gate(head, parent), ...over[n] });
+    });
+  const building = (slices: Job["slices"], over: Partial<Job> = {}) => job(1, "building", slices, { round: 1, pendingFixes: [1, 3], ...over });
+  const step = (j: Job) => nextActions([j], cfg({ maxRounds: 3 }), [], env)[0]!;
+
+  it("findings in slices 1 and 3 are fixed in that order with a restack after each", () => {
+    let slices = stacked();
+    let a = step(building(slices));
+    expect(a).toMatchObject({ key: "fix:001-job:1", kind: "agent", agent: "vost:implementer", after: ["fix-done", "001-job", "1"] });
+    if (a.kind !== "agent") throw new Error();
+    expect(a.prompt.split("\n").slice(0, 4).map((l) => l.split(":")[0])).toEqual(["Job folder", "Worktree", "Branch", "Slice"]);
+    expect(a.prompt).toContain("/w/app/.vost/jobs/001-job/reviews/round-1/fix-1.md");
+
+    // fix-done 1: slice 1 has a new head and is stale; slice 2 still builds on the old one
+    slices = stacked({ 1: { state: "stale", headCommit: sha("a"), gate: gate(sha("1"), sha("0")) } });
+    a = step(building(slices, { pendingFixes: [3] }));
+    expect(a).toMatchObject({ kind: "cli", args: ["restack", "001-job", "1"] });
+
+    // restack 1: everything from slice 1 up is stale and consistent again; slice 3 is fixed before any gate
+    slices = [
+      slice(1, { state: "stale", parentCommit: sha("0"), headCommit: sha("a") }),
+      slice(2, { state: "stale", parentCommit: sha("a"), headCommit: sha("b") }),
+      slice(3, { state: "stale", parentCommit: sha("b"), headCommit: sha("c") }),
+    ];
+    a = step(building(slices, { pendingFixes: [3] }));
+    expect(a).toMatchObject({ key: "fix:001-job:3", kind: "agent" });
+
+    // fix-done 3: no fixes left, no restack above the top slice, the gates run bottom-up
+    slices = [slices[0]!, slices[1]!, { ...slices[2]!, headCommit: sha("d") }];
+    expect(step(building(slices, { pendingFixes: [] }))).toMatchObject({ kind: "cli", args: ["gate", "001-job", "1"] });
+  });
+
+  it("no review starts while any slice is stale", () => {
+    const stale = stacked({ 2: { state: "stale" } });
+    expect(step(building(stale, { pendingFixes: [] }))).toMatchObject({ kind: "cli", args: ["gate", "001-job", "2"] });
+    expect(step(building(stacked(), { pendingFixes: [] }))).toMatchObject({ kind: "cli", args: ["review-start", "001-job"] });
+  });
+
+  it("a stopped restack is handed to an agent that continues it", () => {
+    const j = building(stacked(), { pendingFixes: [] });
+    const marker = { slice: 1, worktree: "/w/.worktrees-app/feature/s2", files: ["a.txt"] };
+    const a = nextActions([j], cfg(), [], { ...env, conflicts: { [j.id]: marker } })[0]!;
+    expect(a).toMatchObject({ key: "resolve:001-job:1", kind: "agent", after: ["restack", "001-job", "1", "--continue"] });
+    if (a.kind === "agent") expect(a.prompt.split("\n")[1]).toBe("Worktree: /w/.worktrees-app/feature/s2");
+  });
+
+  it("a reviewing job starts each missing reviewer with its model, then evaluates", () => {
+    const j = job(1, "reviewing", stacked({ 1: { surfaces: ["ui"] } }));
+    const a = nextActions([j], cfg(), [], { ...env, reviewsDone: { [j.id]: ["reviewer-code"] } });
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ key: "review:001-job:1:reviewer-ui", agent: "vost:reviewer-ui", model: "sonnet", after: ["review-done", "001-job"] });
+    if (a[0]!.kind === "agent") expect(a[0]!.prompt).toContain("/w/app/.vost/jobs/001-job/reviews/round-1/reviewer-ui.json");
+    expect(nextActions([j], cfg(), [], { ...env, reviewsDone: { [j.id]: ["reviewer-code", "reviewer-ui"] } })[0]).toMatchObject({ kind: "cli", args: ["review-done", "001-job"] });
+  });
+});

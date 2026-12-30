@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements one task of a vost slice test-first in the slice's worktree, commits, and writes a report file. Started by a vost slice-lead only.
+description: Implements one task of a vost slice test-first in the slice's worktree, commits, and writes a report file. Started by a vost slice-lead, or by the orchestrator to fix final-review findings or resolve restack conflicts.
 tools: Bash, Read, Write, Edit, Grep, Glob
 model: sonnet
 color: green

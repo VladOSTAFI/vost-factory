@@ -38,7 +38,10 @@ export const SliceSchema = z.strictObject({
   parentCommit: z.string().nullable().default(null),
   headCommit: z.string().nullable().default(null),
   state: z.enum(["pending", "building", "gating", "passed", "merged", "stale"]).default("pending"),
+  /** Consecutive gate FAILs of the current build cycle; reset by a pass, a fix and a restack. */
   attempt: z.number().int().min(0).default(0),
+  /** Number of the newest gate-<k>.log (monotonic, independent of `attempt`). */
+  gateLog: z.number().int().min(0).nullable().default(null),
   /** Rounds granted beyond maxRounds: one each time a maxRounds block is answered. */
   extraRounds: z.number().int().min(0).default(0),
   gate: z
@@ -68,6 +71,8 @@ export const JobSchema = z.strictObject({
   /** Protected files approved by the user, each bound to the exact content hash. */
   allowedProtected: z.array(z.strictObject({ path: z.string().min(1), blobSha: z.string().min(1) })).default([]),
   round: z.number().int().min(0).default(0),
+  /** Slices (ascending) that still have to fix the findings of the last final review. */
+  pendingFixes: z.array(z.number().int().min(1)).default([]),
   slices: z.array(SliceSchema).default([]),
   costUsd: z.number().nullable().default(null),
   createdAt: z.string(),

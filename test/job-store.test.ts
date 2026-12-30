@@ -78,6 +78,7 @@ describe("job store", () => {
           headCommit: null,
           state: "pending",
           attempt: 0,
+          gateLog: null,
           extraRounds: 0,
           gate: null,
           pr: null,

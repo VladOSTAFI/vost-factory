@@ -3,6 +3,8 @@ import type { Config } from "./config.js";
 import type { Job, Slice } from "./job/schema.js";
 import { jobDir } from "./job/store.js";
 import type { Project } from "./paths.js";
+import { needsRestack, type RestackMarker } from "./restack.js";
+import { reviewerModel, reviewRound, reviewsDir, selectReviewers, type ReviewerName } from "./reviews.js";
 import { worktreePath } from "./worktrees.js";
 
 export type Action = { key: string; jobId: string } & (
@@ -19,7 +21,14 @@ export type Action = { key: string; jobId: string } & (
 );
 
 /** Where the prompts point: the project, and the plugin folder that holds the skills. */
-export type NextEnv = { project: Project; pluginRoot: string };
+export type NextEnv = {
+  project: Project;
+  pluginRoot: string;
+  /** Per job: the reviewers that already left a result file in the current round (read from disk by `vost next`). */
+  reviewsDone?: Record<string, string[]>;
+  /** Per job: a restack that stopped on a conflict and waits for an agent. */
+  conflicts?: Record<string, RestackMarker>;
+};
 
 const HOLDS_SLOT = ["building", "reviewing", "publishing"];
 
@@ -49,16 +58,77 @@ export function sliceLeadPrompt(env: NextEnv, job: Job, slice: Slice, config: Co
   ];
   if (retry) {
     lines.push(
-      `The gate failed ${slice.attempt} time(s). The log of the last failure is ${join(sliceDir, `gate-${slice.attempt}.log`)}; read it and fix the failing checks with new commits.`,
+      `The gate failed ${slice.attempt} time(s). The log of the last failure is ${join(sliceDir, `gate-${slice.gateLog ?? slice.attempt}.log`)}; read it and fix the failing checks with new commits.`,
     );
   }
   return lines.join("\n");
 }
 
+const header = (env: NextEnv, job: Job, slice: Slice, title: string) => [
+  `Job folder: ${jobDir(env.project, job.id)}`,
+  `Worktree: ${worktreePath(env.project, slice)}`,
+  `Branch: ${slice.branch}`,
+  `Slice: ${title}`,
+  "",
+];
+
+/** The prompt of an agent fixing the final review's findings in one slice. */
+export function fixPrompt(env: NextEnv, job: Job, slice: Slice): string {
+  const dir = jobDir(env.project, job.id);
+  return [
+    ...header(env, job, slice, `${slice.n} of ${job.slices.length}: ${slice.title}`),
+    `Findings: ${join(reviewsDir(env.project, job, job.round), `fix-${slice.n}.md`)} (final review round ${job.round}; fix every finding listed there, nothing else)`,
+    `Design: ${join(dir, "design.md")}`,
+    `Plan: ${join(dir, "plan.md")}`,
+    `Report: ${join(dir, "slices", String(slice.n), `fix-round-${job.round}-report.md`)}`,
+    "",
+    "Fix the findings test-first, in this worktree only, with new commits (no amending, no rebasing, no pushing). Commit everything: the tree must be clean when you finish. Never put the job ID in a commit message. Write the report file, then reply with one line.",
+  ].join("\n");
+}
+
+/** The prompt of an agent resolving the conflicts of a restack that stopped. */
+export function conflictPrompt(env: NextEnv, job: Job, marker: RestackMarker): string {
+  const slice = job.slices.find((s) => worktreePath(env.project, s) === marker.worktree) ?? job.slices.find((s) => s.n === marker.slice)!;
+  return [
+    ...header(env, job, slice, `${slice.n} of ${job.slices.length}: ${slice.title}`),
+    `A rebase of this worktree onto the changed slice ${marker.slice} stopped on conflicts in: ${marker.files.join(", ") || "(see git status)"}.`,
+    "Resolve the conflicts so that both the change from below and this slice's intent survive, and `git add` the resolved files. Do not commit, do not run `git rebase --continue` (the CLI continues the rebase when you are done), do not abort and do not push. Reply with one line.",
+  ].join("\n");
+}
+
+/** The prompt of a final reviewer; it starts with the four fixed lines, pointed at the top of the stack. */
+export function reviewerPrompt(env: NextEnv, job: Job, name: ReviewerName): string {
+  const dir = jobDir(env.project, job.id);
+  const round = reviewRound(job);
+  const rdir = reviewsDir(env.project, job, round);
+  const ordered = [...job.slices].sort((a, b) => a.n - b.n);
+  const top = ordered.at(-1)!;
+  return [
+    ...header(env, job, top, `whole stack, ${job.slices.length} slice(s)`),
+    `Round: ${round}`,
+    `Base branch: ${job.base}`,
+    `Design: ${join(dir, "design.md")}`,
+    `Plan: ${join(dir, "plan.md")}`,
+    `Ledger: ${join(dir, "ledger.md")}`,
+    "Slices, bottom first:",
+    ...ordered.map((s) => `- ${s.n}: ${s.title}; branch ${s.branch}; worktree ${worktreePath(env.project, s)}; commits ${s.parentCommit ?? "?"}..${s.headCommit ?? "?"}${s.surfaces.length ? `; surfaces ${s.surfaces.join(", ")}` : ""}`),
+    `Result file: ${join(rdir, `${name}.json`)}`,
+    `Readable report: ${join(rdir, `${name}.md`)}`,
+    `If ${join(rdir, `${name}.feedback.md`)} exists, your last result was refused for the reason it gives: read it first and write the result file again.`,
+    `If ${join(rdir, `${name}.json`)} already exists and is valid, do nothing more and return its verdict.`,
+  ].join("\n");
+}
+
 function sliceAction(env: NextEnv, job: Job, config: Config): Action {
   const base = { jobId: job.id };
   const slice = job.slices.find((s) => s.state !== "passed" && s.state !== "merged");
-  if (!slice) return { ...base, key: `wait:${job.id}`, kind: "waiting", reason: "every slice passed the gate; the final review is not part of this release" };
+  if (!slice) {
+    // every slice passed: the final review starts once each one has a recorded gate PASS
+    if (job.slices.every((s) => s.headCommit !== null && s.gate?.verdict === "pass")) {
+      return { ...base, key: `review-start:${job.id}`, kind: "cli", args: ["review-start", job.id] };
+    }
+    return { ...base, key: `wait:${job.id}`, kind: "waiting", reason: "every slice passed the gate but a gate result is missing" };
+  }
   const n = String(slice.n);
   switch (slice.state) {
     case "pending":
@@ -85,6 +155,45 @@ function sliceAction(env: NextEnv, job: Job, config: Config): Action {
 }
 
 /**
+ * A building job after the first build: a restack that stopped on a conflict is resolved first; then a changed
+ * slice is restacked into the ones above it; then the findings are fixed from the lowest slice up (a restack
+ * after each); then the stale slices go through the gate bottom-up; then the review starts again.
+ */
+function buildingAction(env: NextEnv, job: Job, config: Config): Action {
+  const base = { jobId: job.id };
+  const conflict = env.conflicts?.[job.id];
+  if (conflict) {
+    const prompt = conflictPrompt(env, job, conflict);
+    return { ...base, key: `resolve:${job.id}:${conflict.slice}`, kind: "agent", agent: "vost:implementer", prompt, after: ["restack", job.id, String(conflict.slice), "--continue"] };
+  }
+  const lower = needsRestack(job);
+  if (lower !== null) return { ...base, key: `restack:${job.id}:${lower}`, kind: "cli", args: ["restack", job.id, String(lower)] };
+  const fixN = [...job.pendingFixes].sort((a, b) => a - b)[0];
+  const slice = fixN === undefined ? undefined : job.slices.find((s) => s.n === fixN);
+  if (slice) {
+    return { ...base, key: `fix:${job.id}:${slice.n}`, kind: "agent", agent: "vost:implementer", prompt: fixPrompt(env, job, slice), after: ["fix-done", job.id, String(slice.n)] };
+  }
+  return sliceAction(env, job, config);
+}
+
+/** One reviewer per action, all at once; when every result file is there, the CLI evaluates them. */
+function reviewActions(env: NextEnv, job: Job, config: Config): Action[] {
+  const base = { jobId: job.id };
+  const done = env.reviewsDone?.[job.id] ?? [];
+  const todo = selectReviewers(job).filter((n) => !done.includes(n));
+  if (todo.length === 0) return [{ ...base, key: `review-done:${job.id}:${reviewRound(job)}`, kind: "cli", args: ["review-done", job.id] }];
+  return todo.map((name) => ({
+    ...base,
+    key: `review:${job.id}:${reviewRound(job)}:${name}`,
+    kind: "agent" as const,
+    agent: `vost:${name}`,
+    model: reviewerModel(config, name),
+    prompt: reviewerPrompt(env, job, name),
+    after: ["review-done", job.id],
+  }));
+}
+
+/**
  * Pure. What the orchestrator should do now: at most one step per job, oldest job first, so
  * nothing is started twice (`running` holds the keys already in flight) and a job never has two
  * steps at once. Jobs waiting for you get no action.
@@ -105,9 +214,11 @@ export function nextActions(jobs: Job[], config: Config, running: string[], env:
         out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `no free queue slot (concurrency ${config.concurrency})` });
       }
     } else if (job.state === "building") {
-      const action = sliceAction(env, job, config);
+      const action = buildingAction(env, job, config);
       if (!inFlight.has(action.key)) out.push(action);
-    } else if (job.state === "reviewing" || job.state === "publishing") {
+    } else if (job.state === "reviewing") {
+      for (const action of reviewActions(env, job, config)) if (!inFlight.has(action.key)) out.push(action);
+    } else if (job.state === "publishing") {
       out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `${job.state} is not part of this release` });
     }
   }

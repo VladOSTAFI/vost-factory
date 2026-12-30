@@ -7,10 +7,14 @@ import { newCommand } from "./commands/new.js";
 import { answerCommand } from "./commands/answer.js";
 import { approveCommand } from "./commands/approve.js";
 import { cancelCommand } from "./commands/cancel.js";
+import { fixDoneCommand } from "./commands/fix-done.js";
 import { gateCommand } from "./commands/gate.js";
 import { hookCommand } from "./commands/hook.js";
 import { nextCommand } from "./commands/next.js";
 import { prepareCommand } from "./commands/prepare.js";
+import { restackCommand } from "./commands/restack.js";
+import { reviewDoneCommand } from "./commands/review-done.js";
+import { reviewStartCommand } from "./commands/review-start.js";
 import { reviseCommand } from "./commands/revise.js";
 import { runnerStartCommand } from "./commands/runner-start.js";
 import { runnerStopCommand } from "./commands/runner-stop.js";
@@ -46,6 +50,10 @@ export const commands: Record<string, Command> = {
   next: nextCommand,
   start: startCommand,
   "slice-done": sliceDoneCommand,
+  restack: restackCommand,
+  "fix-done": fixDoneCommand,
+  "review-start": reviewStartCommand,
+  "review-done": reviewDoneCommand,
   "runner-start": runnerStartCommand,
   "runner-stop": runnerStopCommand,
 };

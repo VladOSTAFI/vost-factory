@@ -4,7 +4,9 @@ import type { Command } from "../cli.js";
 import { loadConfig } from "../config.js";
 import { usageError } from "../errors.js";
 import { listJobs } from "../job/store.js";
-import { nextActions } from "../next.js";
+import { nextActions, type NextEnv } from "../next.js";
+import { readRestackMarker } from "../restack.js";
+import { reviewsDone } from "../reviews.js";
 import { findProject } from "../paths.js";
 
 /** The plugin folder: the bundle is dist/vost.mjs, one level below it. */
@@ -26,7 +28,16 @@ export const nextCommand: Command = {
     if (args.length !== (i >= 0 ? 2 : 0)) throw usageError("usage: vost next [--running <key,key>]");
     const project = await findProject(ctx.cwd);
     const { config } = await loadConfig(project);
-    const actions = nextActions(await listJobs(project), config, running, { project, pluginRoot: pluginRoot() });
+    const jobs = await listJobs(project);
+    const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, conflicts: {} };
+    for (const j of jobs) {
+      if (j.state === "reviewing") env.reviewsDone![j.id] = await reviewsDone(project, j);
+      if (j.state === "building") {
+        const marker = await readRestackMarker(project, j.id);
+        if (marker) env.conflicts![j.id] = marker;
+      }
+    }
+    const actions = nextActions(jobs, config, running, env);
     if (ctx.json) ctx.out(`${JSON.stringify(actions)}\n`);
     else if (actions.length === 0) ctx.err("nothing to do\n");
     else {

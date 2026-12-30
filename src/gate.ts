@@ -78,7 +78,7 @@ export async function gate(project: Project, job: Job, n: number): Promise<GateR
     const afterState = r.verdict === "pass" ? ("passed" as const) : ("building" as const);
     await updateJob(project, fresh.id, (j) => ({
       ...j,
-      slices: j.slices.map((s) => (s.n === n ? { ...s, headCommit: commit, attempt: k, state: afterState, gate: recorded } : s)),
+      slices: j.slices.map((s) => (s.n === n ? { ...s, headCommit: commit, attempt: r.verdict === "pass" ? 0 : r.verdict === "fail" ? s.attempt + 1 : s.attempt, gateLog: k, state: afterState, gate: recorded } : s)),
     }));
     if (reason !== null) await blockJob(project, fresh, reason, question);
     return r;
