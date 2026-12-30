@@ -31,6 +31,7 @@ export function needsRestack(job: Job): number | null {
   for (let i = 0; i + 1 < slices.length; i++) {
     const lower = slices[i]!;
     const upper = slices[i + 1]!;
+    if (lower.state === "merged") continue; // its commits are in the base now; the slices above are rebased onto the base
     if (lower.headCommit !== null && upper.parentCommit !== null && lower.headCommit !== upper.parentCommit) return lower.n;
   }
   return null;

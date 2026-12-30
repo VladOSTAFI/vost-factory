@@ -13,7 +13,7 @@ export async function startReview(project: Project, found: Job): Promise<Job> {
   const job = await resolveJob(project, found.id);
   if (job.state !== "building") throw refused(`job ${job.id} is in state ${job.state}, not building`);
   const { sha256 } = await loadConfig(project);
-  const stale = job.slices.filter((s) => s.state !== "passed" || !gateValid(s, sha256)).map((s) => s.n);
+  const stale = job.slices.filter((s) => s.state !== "merged").filter((s) => s.state !== "passed" || !gateValid(s, sha256)).map((s) => s.n);
   if (stale.length > 0) throw refused(`no review starts while slice(s) ${stale.join(", ")} have no valid gate PASS for their current commit (stale or not gated)`);
   if (job.pendingFixes.length > 0) throw refused(`slice(s) ${job.pendingFixes.join(", ")} still have review findings to fix`);
   const lower = needsRestack(job);

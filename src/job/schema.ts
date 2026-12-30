@@ -73,6 +73,10 @@ export const JobSchema = z.strictObject({
   round: z.number().int().min(0).default(0),
   /** Slices (ascending) that still have to fix the findings of the last final review. */
   pendingFixes: z.array(z.number().int().min(1)).default([]),
+  /** Number of feedback rounds the user sent after the PRs were opened (reviews and fix briefs of each live in their own folder). */
+  feedbackCycle: z.number().int().min(0).default(0),
+  /** True from `vost feedback` until the reviewer has turned the feedback into findings (`vost feedback-done`). */
+  pendingFeedback: z.boolean().default(false),
   slices: z.array(SliceSchema).default([]),
   costUsd: z.number().nullable().default(null),
   /** Budget granted beyond maxCostUsdPerJob: one more limit each time a cost block is answered. */

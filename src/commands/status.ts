@@ -3,6 +3,7 @@ import { approvalsValid } from "../job/approvals.js";
 import type { Job } from "../job/schema.js";
 import { listJobs, resolveJob } from "../job/store.js";
 import { findProject } from "../paths.js";
+import { leftoverWorktrees, refreshJobs } from "../refresh.js";
 import { refFrom } from "./common.js";
 
 /** What the job needs from you, or an empty string. */
@@ -28,7 +29,8 @@ export const statusCommand: Command = {
     const ref = await refFrom(args, ctx);
     const project = await findProject(ctx.cwd);
     if (ref !== "") {
-      const job = await resolveJob(project, ref);
+      const [job] = await refreshJobs(project, [await resolveJob(project, ref)], (w) => ctx.err(`vost: warning: ${w}\n`));
+      if (!job) return 0;
       const valid = await approvalsValid(job, project);
       if (ctx.json) {
         ctx.out(`${JSON.stringify({ ...job, approvalsValid: valid, waitingFor: waitingFor(job) || null }, null, 2)}\n`);
@@ -41,9 +43,11 @@ export const statusCommand: Command = {
       }
       const w = waitingFor(job);
       if (w) ctx.out(`waiting for you: ${w}\n`);
+      const left = leftoverWorktrees(project, job);
+      if (left.length > 0) ctx.out(`worktrees kept (uncommitted changes, remove them yourself when done):\n${left.map((d) => `  ${d}\n`).join("")}`);
       return 0;
     }
-    const jobs = await listJobs(project);
+    const jobs = await refreshJobs(project, await listJobs(project), (w) => ctx.err(`vost: warning: ${w}\n`));
     if (ctx.json) {
       ctx.out(`${JSON.stringify(jobs.map((j) => ({ id: j.id, title: j.title, state: j.state, waitingFor: waitingFor(j) || null })), null, 2)}\n`);
       return 0;
@@ -55,6 +59,8 @@ export const statusCommand: Command = {
     for (const j of jobs) {
       const w = waitingFor(j);
       ctx.out(`${j.id.padEnd(28)} ${j.state.padEnd(14)} ${j.title}${w ? `\n${" ".repeat(44)}-> ${w}` : ""}\n`);
+      const left = leftoverWorktrees(project, j);
+      if (left.length > 0) ctx.out(`${" ".repeat(44)}worktrees kept (uncommitted changes): ${left.join(", ")}\n`);
     }
     return 0;
   },

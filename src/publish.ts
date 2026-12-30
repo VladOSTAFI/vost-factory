@@ -34,7 +34,8 @@ async function viewPr(cwd: string, branch: string, opts: StackOpts): Promise<Pr 
   }
 }
 
-const ordered = (job: Job) => [...job.slices].sort((a, b) => a.n - b.n);
+/** The slices that still have an open PR: after feedback some lower ones may already be merged. */
+const ordered = (job: Job) => [...job.slices].filter((s) => s.state !== "merged").sort((a, b) => a.n - b.n);
 
 /**
  * Looks up the PR of every slice and saves each one found to job.json right away. A PR that is not saved yet is
@@ -70,7 +71,7 @@ async function blockNonDraft(project: Project, job: Job, nonDraft: Pr[], origina
 
 async function preconditions(project: Project, job: Job): Promise<void> {
   if (job.state !== "publishing") throw refused(`job ${job.id} is in state ${job.state}, not publishing`);
-  if (job.slices.length === 0) throw refused(`job ${job.id} has no slices`);
+  if (ordered(job).length === 0) throw refused(`job ${job.id} has no open slices`);
   const { sha256 } = await loadConfig(project);
   const stale: string[] = [];
   for (const s of ordered(job)) {
@@ -80,10 +81,18 @@ async function preconditions(project: Project, job: Job): Promise<void> {
   if (stale.length > 0) throw refused(`the gate result of ${stale.join(", ")} is out of date (or its worktree moved): run the gate again before publishing`);
 }
 
-async function submit(project: Project, job: Job, dir: string, opts: StackOpts): Promise<void> {
-  if (job.slices.length === 1) {
+async function submit(project: Project, job: Job, dir: string, opts: StackOpts, hasPrs: boolean): Promise<void> {
+  const open = ordered(job);
+  if (open.length === 1 && hasPrs) {
+    // feedback on a single open slice: the PR exists, only the branch is updated (it may have been rebased)
     const { config } = await loadConfig(project);
-    const s = job.slices[0]!;
+    const push = await run("git", ["push", "--force-with-lease", "-u", config.remote, open[0]!.branch], { cwd: dir, timeoutMs: 120_000 });
+    if (push.code !== 0) throw blocked(`git push of ${open[0]!.branch} failed: ${why(push)}`);
+    return;
+  }
+  if (open.length === 1) {
+    const { config } = await loadConfig(project);
+    const s = open[0]!;
     const push = await run("git", ["push", "-u", config.remote, s.branch], { cwd: dir, timeoutMs: 120_000 });
     if (push.code !== 0) throw blocked(`git push of ${s.branch} failed: ${why(push)}`);
     const args = ["pr", "create", "--draft", "--base", job.base, "--head", s.branch, "--title", prTitle(project, job, s), "--body-file", "-"];
@@ -109,9 +118,10 @@ export async function publish(project: Project, found: Job, opts: StackOpts = {}
 
   const before = (await reconcile(project, job, dir, opts, "before")).prs;
   let failure: unknown = null;
-  if (slices.some((s) => !before.has(s.n))) {
+  // after feedback the PRs exist, but the branches changed: they are pushed again (gh stack submit also updates existing PRs)
+  if (slices.some((s) => !before.has(s.n)) || job.feedbackCycle > 0) {
     try {
-      await submit(project, job, dir, opts);
+      await submit(project, job, dir, opts, before.size > 0);
     } catch (e) {
       failure = e;
     }
@@ -134,6 +144,15 @@ export async function publish(project: Project, found: Job, opts: StackOpts = {}
   if (missing.length > 0) throw new StackError("bad-output", `no PR was found for ${missing.map((s) => s.branch).join(", ")} after submitting`);
 
   const fresh = await resolveJob(project, job.id);
+  const lowest = slices[0]!;
+  if (job.slices.some((s) => s.state === "merged" && s.n < lowest.n)) {
+    // the PR above a merged one now targets the base branch
+    const pr = prs.get(lowest.n)!;
+    if (pr.baseRefName !== job.base) {
+      const r = await gh(dir, ["pr", "edit", String(pr.number), "--base", job.base], opts);
+      if (r.code !== 0) throw new StackError("api", `gh pr edit #${pr.number} --base failed: ${why(r)}`, r.code);
+    }
+  }
   for (const s of slices) {
     const pr = prs.get(s.n)!;
     const r = await gh(dir, ["pr", "edit", String(pr.number), "--title", prTitle(project, fresh, s), "--body-file", "-"], opts, await prBody(project, fresh, s));
@@ -147,7 +166,8 @@ async function verify(job: Job, slices: Slice[], dir: string, opts: StackOpts): 
   if (slices.length > 1) {
     const view = await viewStack(dir, opts);
     const want = slices.map((s) => s.branch);
-    if (view.branches.join("\n") !== want.join("\n")) throw new StackError("wrong-order", `the stack is [${view.branches.join(", ")}] but the slices are [${want.join(", ")}]`);
+    const merged = job.slices.filter((s) => s.state === "merged").map((s) => s.branch);
+    if (view.branches.filter((b) => !merged.includes(b)).join("\n") !== want.join("\n")) throw new StackError("wrong-order", `the stack is [${view.branches.join(", ")}] but the slices are [${want.join(", ")}]`);
   }
   for (const [i, s] of slices.entries()) {
     const pr = await viewPr(dir, s.branch, opts);

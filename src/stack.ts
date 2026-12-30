@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
+import { loadConfig } from "./config.js";
 import { blocked, VostError } from "./errors.js";
 import { run, type RunResult } from "./exec.js";
+import { gitOut } from "./git.js";
 import { blockJob } from "./job/blocking.js";
 import type { Job } from "./job/schema.js";
 import type { Project } from "./paths.js";
@@ -111,12 +113,14 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, 
  * Exit 9 blocks the job with instructions to enable stacked PRs.
  */
 export async function initStack(project: Project, job: Job, opts: StackOpts = {}): Promise<void> {
-  const branches = [...job.slices].sort((a, b) => a.n - b.n).map((s) => s.branch);
-  const first = job.slices.find((s) => s.n === 1);
+  const open = [...job.slices].filter((s) => s.state !== "merged").sort((a, b) => a.n - b.n);
+  const branches = open.map((s) => s.branch);
+  const merged = job.slices.filter((s) => s.state === "merged").map((s) => s.branch);
+  const first = open[0];
   const dir = first && existsSync(worktreePath(project, first)) ? worktreePath(project, first) : project.root;
   try {
     const view = await viewStack(dir, opts);
-    if (same(view.branches, branches)) return;
+    if (same(view.branches.filter((b) => !merged.includes(b)), branches)) return;
     throw new StackError("wrong-order", `the stack is [${view.branches.join(", ")}] but the slices are [${branches.join(", ")}]; fix the stack (gh stack unstack, then run again) before publishing`);
   } catch (e) {
     if (!(e instanceof StackError) || e.reason !== "not-in-stack") await blockOn9(project, job, e);
@@ -139,4 +143,53 @@ async function blockOn9(project: Project, job: Job, e: unknown): Promise<never> 
     throw blocked("stacked PRs are not enabled for this repository; the job is blocked");
   }
   throw e;
+}
+
+export type SyncStatus = "synced" | "diverged" | "conflict";
+
+const isAncestor = async (cwd: string, a: string, b: string) => (await run("git", ["merge-base", "--is-ancestor", a, b], { cwd, timeoutMs: 30_000 })).code === 0;
+
+/** The tip of every branch of the job (local and remote-tracking) and of the base: what `sync` may change. */
+async function snapshot(project: Project, job: Job, remote: string): Promise<Record<string, string | null>> {
+  const out: Record<string, string | null> = {};
+  for (const ref of [`refs/heads/${job.base}`, `refs/remotes/${remote}/${job.base}`, ...job.slices.flatMap((s) => [`refs/heads/${s.branch}`, `refs/remotes/${remote}/${s.branch}`])]) {
+    out[ref] = await gitOut(project.root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  }
+  return out;
+}
+
+/** True when the open branches do not form one chain (a lower tip is not under the next one), or a local branch and its remote one have diverged. */
+async function chainsDiffer(project: Project, job: Job, remote: string): Promise<boolean> {
+  const open = [...job.slices].filter((s) => s.state !== "merged").sort((a, b) => a.n - b.n);
+  for (const [i, s] of open.entries()) {
+    const next = open[i + 1];
+    if (next && !(await isAncestor(project.root, `refs/heads/${s.branch}`, `refs/heads/${next.branch}`))) return true;
+    const remoteRef = `refs/remotes/${remote}/${s.branch}`;
+    if ((await gitOut(project.root, ["rev-parse", "--verify", "--quiet", remoteRef])) !== null) {
+      const local = `refs/heads/${s.branch}`;
+      if (!(await isAncestor(project.root, local, remoteRef)) && !(await isAncestor(project.root, remoteRef, local))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `gh stack sync` from the first open slice's worktree. The exit code is not trusted: the branches are compared
+ * before and after. Exit 3 is a rebase conflict (the rebase is aborted): "conflict". Exit 0 with the chains
+ * still not matching (sync changes nothing when local and remote stacks have diverged, yet exits 0): "diverged".
+ */
+export async function syncStack(project: Project, job: Job, opts: StackOpts = {}): Promise<{ status: SyncStatus; changed: boolean }> {
+  const { config } = await loadConfig(project);
+  const first = [...job.slices].filter((s) => s.state !== "merged").sort((a, b) => a.n - b.n)[0];
+  const dir = first && existsSync(worktreePath(project, first)) ? worktreePath(project, first) : project.root;
+  const before = JSON.stringify(await snapshot(project, job, config.remote));
+  const r = await ghStack(dir, ["sync"], opts, [3]);
+  if (r.code === 3) {
+    await ghStack(dir, ["rebase", "--abort"], opts, [1, 2, 7]).catch(() => undefined);
+    return { status: "conflict", changed: true };
+  }
+  const changed = JSON.stringify(await snapshot(project, job, config.remote)) !== before;
+  // a changed stack that is still not one chain is as unusable as an unchanged one
+  if (await chainsDiffer(project, job, config.remote)) return { status: "diverged", changed };
+  return { status: "synced", changed };
 }

@@ -12,7 +12,8 @@
 //   FAKE_GH_PRS     file; the PRs {next, prs:[{number,url,isDraft,baseRefName,headRefName,state,title,body}]}.
 //                   `stack submit [--auto] [--open]` creates a draft PR for each stack branch that has none (ready with --open
 //                   or FAKE_GH_SUBMIT_READY=1) and exits 4 after FAKE_GH_SUBMIT_FAIL_AFTER new PRs; `pr view|create|edit` work on it
-//                   (the body arrives on stdin with --body-file -). No `pr ready` or `pr merge` exists.
+//                   (the body arrives on stdin with --body-file -). No `pr ready` or `pr merge` exists. A test sets a PR's `state` to
+//                   MERGED or CLOSED by editing the file. `stack sync` exits 0 and changes nothing unless a script rule says otherwise.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -95,6 +96,7 @@ if (args[0] === "pr") {
       done(1);
     }
     if (flag("--title") !== undefined) pr.title = flag("--title");
+    if (flag("--base") !== undefined) pr.baseRefName = flag("--base");
     if (args.includes("--body-file")) pr.body = readStdin();
     savePrs(d);
     done(0);
@@ -122,6 +124,16 @@ if (sub === "view") {
     done(2);
   }
   out(`${JSON.stringify({ trunk: { name: stack.base }, branches: stack.branches.map((name) => ({ name })) })}\n`);
+  done(0);
+}
+if (sub === "sync") {
+  // default: a stack that is already in sync (exit 0, nothing changes). Scripted rules (FAKE_GH_SCRIPT, match "stack sync")
+  // give every other behaviour: "exit 0 without changes while the chains differ" is just this default on diverged branches,
+  // exit 3 is a conflict, exit 4 an API failure.
+  if (!readJson(stackFile)) {
+    err("not in a stack\n");
+    done(2);
+  }
   done(0);
 }
 if (sub === "submit") {

@@ -36,8 +36,8 @@ describe("skills", () => {
     }
   });
 
-  it("approve, revise, answer and cancel are user-only", () => {
-    for (const n of ["approve", "revise", "answer", "cancel"]) {
+  it("approve, revise, answer, feedback and cancel are user-only", () => {
+    for (const n of ["approve", "revise", "answer", "feedback", "cancel"]) {
       expect(userOnly(skills.find((s) => s.n === n)!.text), n).toBe(true);
     }
   });

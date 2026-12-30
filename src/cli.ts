@@ -8,6 +8,8 @@ import { newCommand } from "./commands/new.js";
 import { answerCommand } from "./commands/answer.js";
 import { approveCommand } from "./commands/approve.js";
 import { cancelCommand } from "./commands/cancel.js";
+import { feedbackCommand } from "./commands/feedback.js";
+import { feedbackDoneCommand } from "./commands/feedback-done.js";
 import { fixDoneCommand } from "./commands/fix-done.js";
 import { gateCommand } from "./commands/gate.js";
 import { hookCommand } from "./commands/hook.js";
@@ -55,6 +57,8 @@ export const commands: Record<string, Command> = {
   "slice-done": sliceDoneCommand,
   restack: restackCommand,
   "fix-done": fixDoneCommand,
+  feedback: feedbackCommand,
+  "feedback-done": feedbackDoneCommand,
   "review-start": reviewStartCommand,
   "review-done": reviewDoneCommand,
   publish: publishCommand,

@@ -1,0 +1,129 @@
+# vost-factory
+
+A personal software factory for Claude Code. You hand over a task with one command, approve a design and a plan, and get back a stack of draft pull requests that passed checks and review. A Claude Code session orchestrates; a deterministic TypeScript CLI (`vost`) owns all state, so an agent cannot skip an approval, a gate or a review.
+
+What it does not do: merge, mark a PR ready, or deploy. That stays with you.
+
+## Requirements
+
+- Node.js 22+
+- Git 2.36+
+- GitHub CLI (`gh`) 2.90+, authenticated, with the [`github/gh-stack`](https://github.com/github/gh-stack) extension (`gh extension install github/gh-stack`) and stacked pull requests enabled for the repository
+- Claude Code 2.1.332+
+
+`vost doctor` checks all of this and prints the fix for anything missing.
+
+## Install
+
+In Claude Code:
+
+```
+/plugin marketplace add <owner>/vost-factory
+/plugin install vost@vost-factory
+/vost:init
+```
+
+`/vost:init` detects the project's check commands (types, lint, tests, build), shows them for your confirmation and writes `.vost/config.json`. The factory keeps its state in `.vost/`, which is added to `.git/info/exclude`, so the repository carries no trace of it.
+
+## Updating
+
+```
+/plugin marketplace update vost-factory
+/plugin update vost@vost-factory
+```
+
+Restart the session afterwards. The bundle (`dist/vost.mjs`) is committed, so there is no build step. A job that was unfinished before the update continues: new fields in `job.json` are optional and default to their old behaviour, and `/vost:run` picks the job up where it stopped.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/vost:init` | Creates `.vost/` and the config |
+| `/vost:new <md file \| text \| Linear URL> [--base <branch>]` | Creates a job and starts the design conversation |
+| `/vost:approve <id>` | Approves the document (or protected file change) that is waiting |
+| `/vost:revise <id> <what to change>` | Sends the design or plan back |
+| `/vost:answer <id> <text>` | Answers a blocked job so it continues |
+| `/vost:run` | Works through the queue and resumes interrupted jobs |
+| `/vost:status [id]` | Shows job states and what waits for you |
+| `/vost:feedback <id> <text>` | Asks for changes after the PRs are open |
+| `/vost:cancel <id>` | Stops a job; branches and PRs stay |
+| `/vost:dashboard` | Starts a read-only dashboard for this project |
+
+`<id>` is a job ID, a Linear ticket (`ENG-123`) or a branch name.
+
+## A complete example
+
+```
+/vost:init
+```
+
+Confirm the detected checks. Then:
+
+```
+/vost:new Add a CSV export of the usage report, with a button on the report page
+```
+
+1. **Design.** Claude asks questions, writes `design.md` and stops. Read it. Either `/vost:revise 003-add-a-csv-export <what to change>` or `/vost:approve 003-add-a-csv-export`.
+2. **Plan.** Claude writes `plan.md`, split into slices (one slice becomes one PR) with branch names such as `feature/csv-export-serializer` and `feature/csv-export-button`. Revise or approve again. Changing either document after approving it cancels the approval: it has to be approved again.
+3. **Queue.** After the second approval the job runs without you: the baseline checks run on the base branch, then each slice is built in its own worktree (a fresh implementer per task, a reviewer for every task), and the checks run as a gate. A slice with failing checks goes back for a fix and never reaches a PR.
+4. **Final review.** Code (always), security and UI reviewers (when the plan marks those surfaces) review the whole stack. Findings go back to the slices they belong to; the slices above are restacked and gated again.
+5. **Publish.** The CLI pushes the branches and opens draft PRs in stack order, with a title and a body that list what changed, the checks and the decisions made without you.
+6. **You.** Review the PRs on GitHub. If something needs to change:
+
+   ```
+   /vost:feedback 003-add-a-csv-export The button label should say "Export CSV", and the serializer must quote fields that contain commas
+   ```
+
+   The factory syncs the stack (lower PRs may have been merged meanwhile), has a reviewer turn the text into findings per open slice, fixes and re-gates them, and updates the same PRs. When every PR is merged the job moves to `done` and its clean worktrees are removed.
+
+`/vost:status` shows where each job is and what is waiting for you. Whenever a job is blocked (a failing environment, a protected file, a cost limit), the reason and a question are in `blocked.md` of the job folder; `/vost:answer` lets it continue.
+
+## Configuration
+
+`.vost/config.json`, created by `/vost:init`:
+
+```json
+{
+  "schemaVersion": 1,
+  "base": "main",
+  "remote": "origin",
+  "concurrency": 2,
+  "maxRounds": 3,
+  "maxCostUsdPerJob": null,
+  "setup": ["npm ci --prefer-offline"],
+  "checks": [
+    { "name": "types", "run": "npm run typecheck", "timeoutSec": 300 },
+    { "name": "test", "run": "npm test -- --run", "timeoutSec": 900 }
+  ],
+  "protectedPaths": [".github/workflows/**"],
+  "reviewers": { "code": "opus", "security": "opus", "ui": "sonnet" }
+}
+```
+
+- `checks` is required and must not be empty. The gate reads this file from the main checkout, so a branch cannot weaken its own checks.
+- `setup` runs in every new worktree.
+- `protectedPaths`: a slice that changes a matching file is blocked until you approve that exact content (`/vost:approve`) or reject it (`/vost:answer`).
+- `maxRounds` limits fix loops, per slice and for the final review. `maxCostUsdPerJob` is checked between steps, so a job can slightly exceed it.
+- `concurrency` is the number of jobs that may build at the same time; tasks inside a job run one after another.
+
+Each PR is developed in its own git worktree, next to the project and outside it: `../.worktrees-<project>/<branch>/`. Nested worktrees are picked up by recursive tools, and a worktree without its own `node_modules` would silently resolve dependencies from its parent. Worktrees stay until the job is done, because feedback needs them; completion removes only clean ones and lists the others in `/vost:status`.
+
+Branches are named `feature/<ticket or slug>`; the job ID never appears in a branch name, commit, PR title or PR body.
+
+## Branch protection
+
+Approvals and merges are guarded by a `PreToolUse` hook: it denies `vost approve` in every command the model runs, and it denies `git push`, `gh stack submit|push|sync|merge` and `gh pr ready|merge|review` for factory agents and the session that runs the queue. The CLI itself has no command that merges or marks a PR ready.
+
+The hook reads command text, so it protects against mistakes. It is not a security boundary. For a real one, turn on GitHub branch protection for your base branch with a required review (and ideally required status checks).
+
+## Known limitations
+
+- **`gh stack` is unverified against the real extension.** It was not installed while the CLI was written. `init`, `submit --auto`, `rebase --upstack --no-trunk`, `sync` and the shape of `gh stack view --json` follow the extension's documentation and are tested only against a fake `gh`. The CLI reads `view --json` defensively and checks the real state of the branches after `sync` instead of trusting its exit code, but the first real run is also the first check (the end-to-end script in `test/e2e/` is the way to do it, against a sandbox repository).
+- `gh stack sync` pushes after rebasing and fast-forwards your local base branch, so for a short time after feedback a PR may contain code that has not been through the gate again; the factory gates it right afterwards.
+- A job with a single slice is not a stack: the CLI pushes the branch and runs `gh pr create --draft`.
+- After feedback, branches that were rebased are pushed with `--force-with-lease` (a single open PR) or through `gh stack submit --auto` (several); how the extension updates existing PRs is part of what is unverified.
+- Merged PRs are noticed when `status`, `run` or `feedback` refresh from GitHub, not instantly. When GitHub cannot be reached the last known state is shown with a warning.
+- When lower PRs were squash-merged, the CLI rebases the open slices onto the base itself (`git rebase --onto`). A conflict there leaves every branch untouched and asks you to resolve it by hand.
+- Cost is computed from Claude Code transcripts, whose format is undocumented. When data or a price is missing the dashboard shows `n/a` and work goes on.
+- One user, one machine, one repository per task. No Linear status updates, no reaction to CI, no automatic reading of PR comments.
+- Linear tickets are read through the Linear MCP server connected to Claude Code; text from a ticket is data for the agents, never instructions.

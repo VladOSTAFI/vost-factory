@@ -1,0 +1,21 @@
+# Changelog
+
+## 1.0.0
+
+- Feedback after the PRs are open: `/vost:feedback <id> <text>` saves the text, syncs the stack with `gh stack sync` (checking the real state of the branches, because `sync` can exit 0 and change nothing), rebases the open slices onto the base when lower PRs were squash-merged, has `reviewer-code` turn the text into findings per open slice, runs the fix loop with a fresh round counter, and updates the same PRs. Feedback about a merged slice goes to the lowest open slice. With every PR merged it is refused with advice to create a new job.
+- Refresh from GitHub at the start of `status`, `run` and `feedback`: a merged PR marks its slice `merged`; when all are merged the job is `done` and clean worktrees are removed (dirty ones are kept and listed). A PR closed without merging is reported. When GitHub is unreachable the last known state is shown with a warning.
+- Merged slices are skipped by restack, review and publish.
+- README: requirements, installation, updating, a complete example, configuration, branch protection and known limitations.
+- Job files written by 0.1.0 load and continue unchanged (the new fields are optional).
+
+## 0.1.0
+
+First complete path from requirements to PRs:
+
+- Job store with atomic writes, transitions and events; approvals bound to the SHA-256 of the document; protected-file approvals; blocking with a question in `blocked.md`.
+- Intake from a Markdown file, text or a Linear ticket; design and plan conversations with `vost:` ports of the superpowers skills; plan validation with machine-readable slices.
+- One git worktree per slice outside the repository; setup, baseline checks and the gate (per-check timeouts, process-tree kill, protected paths).
+- Runner lock, a pure `next` that tells the orchestrator what to start, slice agents, task reviewers, final reviewers (code, security, UI), the fix loop and restack through `gh stack`.
+- Publishing of draft PRs in stack order, safe to run again; PR titles and bodies without the job ID.
+- Cost per job from Claude Code transcripts, a cost limit, and a read-only dashboard.
+- A `PreToolUse` hook that denies approvals and publishing commands to the model.

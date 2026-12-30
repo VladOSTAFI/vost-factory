@@ -27,7 +27,12 @@ export type ReviewerName = "reviewer-code" | "reviewer-security" | "reviewer-ui"
 /** The number of the review round the job is in: round 1 is the first review. `job.round` counts the fix rounds so far. */
 export const reviewRound = (job: Job) => job.round + 1;
 
-export const reviewsDir = (project: Project, job: Job, round: number) => join(jobDir(project, job.id), "reviews", `round-${round}`);
+/** After feedback the round counter restarts, so each feedback cycle keeps its reviews in its own folder. */
+export const reviewsDir = (project: Project, job: Job, round: number) =>
+  join(jobDir(project, job.id), "reviews", ...(job.feedbackCycle > 0 ? [`feedback-${job.feedbackCycle}`] : []), `round-${round}`);
+
+/** Slices still open: not merged on GitHub. */
+export const openSlices = (job: Job) => [...job.slices].filter((s) => s.state !== "merged").sort((a, b) => a.n - b.n);
 
 /** The code reviewer always; security and ui when any slice marks that surface. */
 export function selectReviewers(job: Job): ReviewerName[] {
@@ -54,7 +59,7 @@ export type ReviewOutcome =
   | { status: "changes"; blocking: Finding[]; minor: Finding[] };
 
 /** What is wrong with a result file, or null with the parsed review. */
-async function readReview(file: string, job: Job): Promise<{ review: Review } | { problem: string }> {
+export async function readReview(file: string, job: Job): Promise<{ review: Review } | { problem: string }> {
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(file, "utf8"));
@@ -67,7 +72,10 @@ async function readReview(file: string, job: Job): Promise<{ review: Review } | 
   if (missing.length > 0) {
     return { problem: `findings name slice(s) ${[...new Set(missing.map((f) => f.slice))].join(", ")}, but this job has slices 1 to ${job.slices.length}` };
   }
-  return { review: r.data };
+  // a finding on a merged slice (its code is in the base now) belongs to the lowest open slice
+  const lowest = openSlices(job)[0]?.n;
+  const move = (n: number) => (job.slices.find((s) => s.n === n)?.state === "merged" && lowest !== undefined ? lowest : n);
+  return { review: { ...r.data, findings: r.data.findings.map((f) => ({ ...f, slice: move(f.slice) })) } };
 }
 
 /**

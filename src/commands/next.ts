@@ -11,6 +11,7 @@ import { nextActions, type NextEnv } from "../next.js";
 import { readRestackMarker } from "../restack.js";
 import { reviewsDone } from "../reviews.js";
 import { findProject, type Project } from "../paths.js";
+import { refreshJobs } from "../refresh.js";
 
 /** The plugin folder: the bundle is dist/vost.mjs, one level below it. */
 function pluginRoot(): string {
@@ -58,7 +59,7 @@ export const nextCommand: Command = {
     if (args.length !== (i >= 0 ? 2 : 0)) throw usageError("usage: vost next [--running <key,key>]");
     const project = await findProject(ctx.cwd);
     const { config } = await loadConfig(project);
-    let jobs = await listJobs(project);
+    let jobs = await refreshJobs(project, await listJobs(project), (w) => ctx.err(`vost: warning: ${w}\n`));
     const costs = await refreshCosts(project, jobs, config.maxCostUsdPerJob);
     if (costs.blockedAny) jobs = await listJobs(project);
     const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, conflicts: {}, costs: costs.byJob };
