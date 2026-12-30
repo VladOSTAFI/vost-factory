@@ -1,6 +1,6 @@
 ---
 name: writing-plans
-description: Use when you have a spec or requirements for a multi-step task, before touching code
+description: "Use inside a vost job, after the design was approved or the plan sent back: writes plan.md with its vost-slices block in the job folder."
 ---
 
 # Writing Plans
@@ -187,7 +187,7 @@ The plan ends with a `Slices` section. Each slice becomes one pull request in a 
 
 The CLI refuses a plan whose branch already exists locally or on the remote, so if `vost submit` reports one, choose another name.
 
-**The machine-readable block.** The section contains exactly one fenced block tagged `vost-slices` holding a JSON array. The CLI validates it when you run `vost submit`:
+**The machine-readable block.** The section contains exactly one fenced block tagged `vost-slices` holding a JSON array. The CLI validates it when you run `"${CLAUDE_PLUGIN_ROOT}/bin/vost" submit`:
 
 ````markdown
 ## Slices
@@ -225,6 +225,6 @@ If you find issues, fix them inline. No need to re-review — just fix and move 
 
 ## Handoff
 
-After saving and self-reviewing the plan, run `vost submit <id>`, where `<id>` is the job ID from the message that started you. The CLI checks the `vost-slices` block (every task in one slice, slices numbered 1..n, no dependency on a later slice) and the branch names, and refuses with the reasons when something is wrong: fix the plan and submit again.
+After saving and self-reviewing the plan, run `"${CLAUDE_PLUGIN_ROOT}/bin/vost" submit <id>`, where `<id>` is the job ID from the message that started you. The CLI checks the `vost-slices` block (every task in one slice, slices numbered 1..n, no dependency on a later slice) and the branch names, and refuses with the reasons when something is wrong: fix the plan and submit again.
 
 When it succeeds, say: "The plan is saved as `plan.md` in the job folder. Please review it, including the slices and branch names, and run `/vost:approve <id>` to approve it." Only your human partner can approve, and an edit to `plan.md` after approval voids the approval. Do not run `vost approve` yourself. There is no choice of execution method: after the second approval the job joins the queue and the factory runs it.

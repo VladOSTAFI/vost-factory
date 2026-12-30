@@ -1,3 +1,4 @@
+import { trackAction } from "./actionFailures.js";
 import { VostError, EXIT } from "./errors.js";
 import { run as realRun, type Runner } from "./exec.js";
 import plugin from "../.claude-plugin/plugin.json" with { type: "json" };
@@ -116,14 +117,21 @@ export async function main(argv: string[], overrides: Partial<Ctx> = {}): Promis
     ctx.err(usageText());
     return EXIT.usage;
   }
+  let code: number;
+  let message = "";
   try {
-    return await command.run(rest, ctx);
+    code = await command.run(rest, ctx);
   } catch (e) {
     if (e instanceof VostError) {
+      message = e.message;
       ctx.err(`vost: ${e.message}\n`);
-      return e.exitCode;
+      code = e.exitCode;
+    } else {
+      message = `internal error: ${e instanceof Error ? e.message : String(e)}`;
+      ctx.err(`vost: ${message}\n`);
+      code = EXIT.blocked;
     }
-    ctx.err(`vost: internal error: ${e instanceof Error ? e.message : String(e)}\n`);
-    return EXIT.blocked;
   }
+  // a runner action that fails twice in a row blocks its job instead of being handed out forever
+  return trackAction(ctx.cwd, name!, rest, code, message, ctx.err);
 }

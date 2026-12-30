@@ -57,7 +57,7 @@ describe("worktrees", () => {
     await expect(prepareSlice(project, job, 1)).rejects.toThrow(/setup failed/);
     const after = await reload();
     expect(after.state).toBe("blocked");
-    expect(after.resumeState).toBe("queued");
+    expect(after.resumeState).toBe("building");
     const log = readFileSync(join(project.jobsDir, job.id, "slices", "1", "setup.log"), "utf8");
     expect(log).toContain("setting-up");
     expect(log).toContain("oops");

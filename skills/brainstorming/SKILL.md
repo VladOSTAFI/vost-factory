@@ -1,6 +1,6 @@
 ---
 name: brainstorming
-description: "You MUST use this before any creative work - creating features, building components, adding functionality, modifying behavior, or planning anything new, in software or out of it (a talk, a business, a renovation)."
+description: "Use inside a vost job, when /vost:new or /vost:revise asks for the design: turns the request into design.md in the job folder, with the user."
 ---
 
 # Brainstorming
@@ -33,7 +33,7 @@ Before you start implementing, you must, in order:
    human partner pick one (see Lay out the approaches).
 2. Write the design doc, short or full (see Size the Work).
 3. Get their approval of that doc.
-4. Submit the design with `vost submit <id>` and ask your human partner to run `/vost:approve <id>`. The plan comes after that approval, not before.
+4. Submit the design with `"${CLAUDE_PLUGIN_ROOT}/bin/vost" submit <id>` and ask your human partner to run `/vost:approve <id>`. The plan comes after that approval, not before.
 
 If nothing is open when you write your first message and there's one
 sensible way, steps 1 to 3 happen in that message (see Your First
@@ -322,7 +322,7 @@ vost:writing-plans and no other skill.
 
 When the design doc is written and your human partner has read it:
 
-1. Run `vost submit <id>`, where `<id>` is the job ID from the message that
+1. Run `"${CLAUDE_PLUGIN_ROOT}/bin/vost" submit <id>`, where `<id>` is the job ID from the message that
    started you. It moves the job to `design_review` and records nothing
    else. If the CLI refuses, show its message.
 2. Ask them to run `/vost:approve <id>`. Only they can approve, and an edit

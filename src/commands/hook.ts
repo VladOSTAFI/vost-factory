@@ -22,12 +22,15 @@ export const hookCommand: Command = {
       return 0;
     }
     let lock: RunnerLock | null = null;
+    let vostDir: string | null = null;
     try {
-      lock = await readRunnerLock(await findProject(typeof input.cwd === "string" ? input.cwd : ctx.cwd));
+      const project = await findProject(typeof input.cwd === "string" ? input.cwd : ctx.cwd);
+      vostDir = project.vostDir;
+      lock = await readRunnerLock(project);
     } catch {
       /* not inside a git project: only the agent rules apply */
     }
-    const d = decide(input, lock);
+    const d = decide(input, lock, vostDir);
     if (d.deny) {
       ctx.out(
         `${JSON.stringify({

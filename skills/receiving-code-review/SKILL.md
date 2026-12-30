@@ -1,6 +1,6 @@
 ---
 name: receiving-code-review
-description: Use when receiving code review feedback, before implementing suggestions, especially if feedback seems unclear or technically questionable - requires technical rigor and verification, not performative agreement or blind implementation
+description: "Use inside a vost job, when a factory agent receives review findings on its slice: verify each finding before acting on it."
 ---
 
 # Code Review Reception

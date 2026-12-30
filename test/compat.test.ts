@@ -71,6 +71,6 @@ describe("projects", () => {
     await updateJob(b.project, b.job.id, (j) => ({ ...j, state: "cancelled" }));
     const out: string[] = [];
     await main(["status", "--json"], { cwd: a.repo, out: (s) => void out.push(s), err: () => undefined });
-    expect(JSON.parse(out.join(""))).toMatchObject([{ id: a.job.id, state: "queued" }]);
+    expect(JSON.parse(out.join(""))).toMatchObject([{ id: a.job.id, state: "building" }]);
   });
 });

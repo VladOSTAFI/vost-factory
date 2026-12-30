@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { blocked, refused, usageError } from "../errors.js";
@@ -111,15 +112,34 @@ export async function updateJob(project: Project, id: string, change: (job: Job)
   });
 }
 
-export async function listJobs(project: Project): Promise<Job[]> {
+export type BrokenJob = { id: string; problem: string };
+
+/** Every job of the project, plus the job folders whose job.json cannot be read (missing, not JSON, invalid). */
+export async function listJobsDetailed(project: Project): Promise<{ jobs: Job[]; broken: BrokenJob[] }> {
   let names: string[];
   try {
     names = await readdir(project.jobsDir);
   } catch {
-    return [];
+    return { jobs: [], broken: [] };
   }
   const ids = names.filter((n) => JOB_ID.test(n)).sort();
-  return Promise.all(ids.map((id) => readJob(project, id)));
+  const jobs: Job[] = [];
+  const broken: BrokenJob[] = [];
+  for (const id of ids) {
+    try {
+      jobs.push(await readJob(project, id));
+    } catch (e) {
+      broken.push({ id, problem: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  return { jobs, broken };
+}
+
+/** Every readable job. A job whose job.json is broken is skipped (and reported through `warn`): it never hides the others. */
+export async function listJobs(project: Project, warn?: (message: string) => void): Promise<Job[]> {
+  const { jobs, broken } = await listJobsDetailed(project);
+  for (const b of broken) warn?.(`skipping job ${b.id}: ${b.problem.split("\n")[0]}`);
+  return jobs;
 }
 
 const FINISHED: State[] = ["done", "cancelled"];
@@ -133,11 +153,8 @@ export const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
  */
 export async function resolveJob(project: Project, ref: string): Promise<Job> {
   if (!REF_PATTERN.test(ref)) throw usageError(`invalid job reference "${ref}"`);
-  if (JOB_ID.test(ref)) {
-    const jobs = await listJobs(project);
-    const exact = jobs.find((j) => j.id === ref);
-    if (exact) return exact;
-  }
+  // an exact job ID is read directly, so a broken job.json reports its own problem
+  if (JOB_ID.test(ref) && existsSync(jobFile(project, ref))) return readJob(project, ref);
   const jobs = await listJobs(project);
   const lower = ref.toLowerCase();
   const matches = jobs.filter(

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Config } from "./config.js";
@@ -136,8 +136,4 @@ export async function writeFixBriefs(project: Project, job: Job, round: number, 
     await writeFile(join(dir, `fix-${n}.md`), `# Findings to fix in slice ${n}\n\n${mine.map(describeFinding).join("\n")}\n`);
   }
   return slices;
-}
-
-export async function listRounds(project: Project, job: Job): Promise<string[]> {
-  return readdir(join(jobDir(project, job.id), "reviews")).catch(() => []);
 }

@@ -1,6 +1,6 @@
 ---
 name: subagent-driven-development
-description: Use when executing implementation plans with independent tasks in the current session
+description: "Use inside a vost job as its slice-lead: drives the tasks of one slice through implementers and task reviewers in the slice's worktree."
 ---
 
 # Subagent-Driven Development

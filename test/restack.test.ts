@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { updateJob } from "../src/job/store.js";
 import { finishFix } from "../src/commands/fix-done.js";
+import { main } from "../src/cli.js";
 import { startReview } from "../src/commands/review-start.js";
 import { gate } from "../src/gate.js";
 import { baseConfig } from "./factory.js";
@@ -17,8 +18,12 @@ cleanupAfterEach();
 
 type Edit = Record<string, string>;
 
-/** A building job with a real three-slice stack: slice k's worktree starts from slice k-1's head and writes `edits[k]`. */
-async function stack(edits: Edit[] = [{ "a.txt": "a\n" }, { "b.txt": "b\n" }, { "c.txt": "c\n" }]) {
+/**
+ * A building job with a real three-slice stack: slice k's worktree starts from slice k-1's head and writes `edits[k]`.
+ * Mode "git": never published (no PR, no gh stack), as during the first build. Mode "gh": published, so the
+ * branches form a gh stack and every slice has a PR.
+ */
+async function stackOf(edits: Edit[] = [{ "a.txt": "a\n" }, { "b.txt": "b\n" }, { "c.txt": "c\n" }], mode: "git" | "gh" = "git") {
   const t = await makeProject(undefined, 3);
   fakeGh();
   let parent = git(t.repo, "rev-parse", "main");
@@ -40,7 +45,10 @@ async function stack(edits: Edit[] = [{ "a.txt": "a\n" }, { "b.txt": "b\n" }, { 
     parent = head;
     dirs.push(dir);
   }
-  await initStack(t.project, await t.reload(), { gh: FAKE_GH });
+  if (mode === "gh") {
+    await initStack(t.project, await t.reload(), { gh: FAKE_GH });
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, slices: j.slices.map((s) => ({ ...s, pr: { number: s.n, url: `u${s.n}` } })) }));
+  }
   const fix = (n: number, files: Edit, msg = "fix") => {
     for (const [f, text] of Object.entries(files)) writeFileSync(join(dirs[n - 1]!, f), text);
     git(dirs[n - 1]!, "add", "-A");
@@ -51,8 +59,11 @@ async function stack(edits: Edit[] = [{ "a.txt": "a\n" }, { "b.txt": "b\n" }, { 
 }
 
 const opts = { gh: FAKE_GH };
+const stack = (edits?: Edit[]) => stackOf(edits, "git");
 
-describe("restack", () => {
+describe.each(["git", "gh"] as const)("restack (%s)", (mode) => {
+  const stack = (edits?: Edit[]) => stackOf(edits, mode);
+
   it("needsRestack names the lowest slice whose head differs from the next parent", async () => {
     const t = await stack();
     expect(needsRestack(await t.reload())).toBeNull();
@@ -84,6 +95,7 @@ describe("restack", () => {
     await expect(restack(t.project, await t.reload(), 1, undefined, opts)).rejects.toMatchObject({ exitCode: 3 });
     expect(t.tips()).toEqual(before);
     expect(f.calls().filter((c) => c.args[1] === "rebase")).toEqual([]);
+    expect(git(t.dirs[1]!, "status", "--porcelain")).toBe("");
   });
 
   it("a dirty worktree refused twice blocks the job and names the worktree", async () => {
@@ -140,6 +152,50 @@ describe("restack", () => {
     expect(job.state).toBe("blocked");
     expect(t.tips().slice(1)).toEqual(before.slice(1));
     expect(readFileSync(join(t.project.jobsDir, t.job.id, "blocked.md"), "utf8")).toContain("shared.txt");
+  });
+});
+
+describe("C1: restack before the job is published", () => {
+  it("review findings on slice 1, fix-done, restack: works without gh stack (no initStack, no gh call)", async () => {
+    const t = await stack();
+    const f = fakeGh();
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, round: 1, pendingFixes: [1] }));
+    t.fix(1, { "fix.txt": "fixed\n" });
+    await finishFix(t.project, await t.reload(), 1);
+    expect(needsRestack(await t.reload())).toBe(1);
+    expect(await restack(t.project, await t.reload(), 1, undefined, opts)).toEqual({ status: "done" });
+    expect(f.calls()).toEqual([]);
+    for (const d of t.dirs) expect(readFileSync(join(d, "fix.txt"), "utf8")).toBe("fixed\n");
+    const job = await t.reload();
+    expect(needsRestack(job)).toBeNull();
+    expect(job.slices[2]!.parentCommit).toBe(t.tips()[1]);
+    expect(existsSync(join(t.project.jobsDir, t.job.id, "restack.json"))).toBe(false);
+  });
+
+  it("through the CLI the same restack exits 0 (no StackError exit 4)", async () => {
+    const t = await stack();
+    fakeGh();
+    t.fix(1, { "fix.txt": "f\n" });
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, slices: j.slices.map((s) => (s.n === 1 ? { ...s, headCommit: t.tips()[0]! } : s)) }));
+    const err: string[] = [];
+    expect(await main(["restack", t.job.id, "1"], { cwd: t.repo, out: () => {}, err: (s) => err.push(s) })).toBe(0);
+  });
+});
+
+describe("follow-up 3: a git rebase failure that is not a conflict", () => {
+  it("puts every branch back and blocks with git's message instead of asking an agent to resolve nothing", async () => {
+    const t = await stack();
+    t.fix(1, { "fix.txt": "f\n" });
+    const before = t.tips();
+    // a stale index.lock makes git refuse to rebase slice 2 without any conflict
+    const lock = join(git(t.dirs[1]!, "rev-parse", "--path-format=absolute", "--git-dir"), "index.lock");
+    writeFileSync(lock, "");
+    await expect(restack(t.project, await t.reload(), 1, undefined, opts)).rejects.toMatchObject({ exitCode: 4 });
+    expect((await t.reload()).state).toBe("blocked");
+    expect(existsSync(join(t.project.jobsDir, t.job.id, "restack.json"))).toBe(false);
+    expect(readFileSync(join(t.project.jobsDir, t.job.id, "blocked.md"), "utf8")).toContain("index.lock");
+    rmSync(lock);
+    expect(t.tips()).toEqual(before);
   });
 });
 

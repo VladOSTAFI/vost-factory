@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { Config } from "./config.js";
 import { costLimit, overBudget } from "./cost.js";
 import type { Job, Slice } from "./job/schema.js";
+import { gateValid } from "./gate.js";
 import { jobDir } from "./job/store.js";
 import type { Project } from "./paths.js";
 import { needsRestack, type RestackMarker } from "./restack.js";
@@ -31,6 +32,10 @@ export type NextEnv = {
   conflicts?: Record<string, RestackMarker>;
   /** Per job: the known cost in USD (null or missing: unknown, which never stops a job). */
   costs?: Record<string, number | null>;
+  /** Per job: the heading of the user's answer that belongs to the current fix cycle (read from blocked.md by `vost next`). */
+  answers?: Record<string, string>;
+  /** SHA-256 of .vost/config.json: a gate PASS counts only for the config it ran with. Missing: not checked. */
+  configSha256?: string;
 };
 
 const HOLDS_SLOT = ["building", "reviewing", "publishing"];
@@ -75,6 +80,12 @@ const header = (env: NextEnv, job: Job, slice: Slice, title: string) => [
   "",
 ];
 
+/** Points the agent at the user's answer of the current cycle, if there is one; an older answer is never mentioned. */
+const answerLine = (env: NextEnv, job: Job, about: string): string[] => {
+  const heading = env.answers?.[job.id];
+  return heading ? [`The user's decision ${about} is the section "${heading}" in ${join(jobDir(env.project, job.id), "blocked.md")}: read it and follow it.`] : [];
+};
+
 /** The prompt of an agent fixing the final review's findings in one slice. */
 export function fixPrompt(env: NextEnv, job: Job, slice: Slice): string {
   const dir = jobDir(env.project, job.id);
@@ -83,7 +94,8 @@ export function fixPrompt(env: NextEnv, job: Job, slice: Slice): string {
     `Findings: ${join(reviewsDir(env.project, job, job.round), `fix-${slice.n}.md`)} (${job.feedbackCycle > 0 && job.round === 0 ? `the user's feedback ${job.feedbackCycle}` : `final review round ${job.round}`}; fix every finding listed there, nothing else)`,
     `Design: ${join(dir, "design.md")}`,
     `Plan: ${join(dir, "plan.md")}`,
-    `Report: ${join(dir, "slices", String(slice.n), `fix-round-${job.round}-report.md`)}`,
+    `Report: ${join(dir, "slices", String(slice.n), `fix-${job.feedbackCycle > 0 ? `feedback-${job.feedbackCycle}-` : ""}round-${job.round}-report.md`)}`,
+    ...answerLine(env, job, "about these findings"),
     "",
     "Fix the findings test-first, in this worktree only, with new commits (no amending, no rebasing, no pushing). Commit everything: the tree must be clean when you finish. Never put the job ID in a commit message. Write the report file, then reply with one line.",
   ].join("\n");
@@ -95,6 +107,7 @@ export function conflictPrompt(env: NextEnv, job: Job, marker: RestackMarker): s
   return [
     ...header(env, job, slice, `${slice.n} of ${job.slices.length}: ${slice.title}`),
     `A rebase of this worktree onto the changed slice ${marker.slice} stopped on conflicts in: ${marker.files.join(", ") || "(see git status)"}.`,
+    ...answerLine(env, job, "about how the changes fit together"),
     "Resolve the conflicts so that both the change from below and this slice's intent survive, and `git add` the resolved files. Do not commit, do not run `git rebase --continue` (the CLI continues the rebase when you are done), do not abort and do not push. Reply with one line.",
   ].join("\n");
 }
@@ -147,20 +160,22 @@ export function reviewerPrompt(env: NextEnv, job: Job, name: ReviewerName): stri
   ].join("\n");
 }
 
+/** A gate PASS for the slice's current commit and parent, under the config the CLI reads now (as review-start checks it). */
+function gatePasses(env: NextEnv, slice: Slice): boolean {
+  if (env.configSha256 === undefined) return slice.headCommit !== null && slice.gate?.verdict === "pass";
+  return gateValid(slice, env.configSha256);
+}
+
 function sliceAction(env: NextEnv, job: Job, config: Config): Action {
   const base = { jobId: job.id };
-  const slice = job.slices.find((s) => s.state !== "passed" && s.state !== "merged");
-  if (!slice) {
-    // every slice passed: the final review starts once each one has a recorded gate PASS
-    if (job.slices.every((s) => s.state === "merged" || (s.headCommit !== null && s.gate?.verdict === "pass"))) {
-      return { ...base, key: `review-start:${job.id}`, kind: "cli", args: ["review-start", job.id] };
-    }
-    return { ...base, key: `wait:${job.id}`, kind: "waiting", reason: "every slice passed the gate but a gate result is missing" };
-  }
+  // the lowest open slice without a valid gate PASS; a "passed" slice whose PASS no longer holds goes through the gate again
+  const slice = job.slices.find((s) => s.state !== "merged" && (s.state !== "passed" || !gatePasses(env, s)));
+  if (!slice) return { ...base, key: `review-start:${job.id}`, kind: "cli", args: ["review-start", job.id] };
   const n = String(slice.n);
   switch (slice.state) {
     case "pending":
       return { ...base, key: `prepare:${job.id}:${n}`, kind: "cli", args: ["prepare", job.id, n] };
+    case "passed":
     case "gating":
     case "stale":
       return { ...base, key: `gate:${job.id}:${n}`, kind: "cli", args: ["gate", job.id, n] };
@@ -210,6 +225,7 @@ function buildingAction(env: NextEnv, job: Job, config: Config): Action {
 /** One reviewer per action, all at once; when every result file is there, the CLI evaluates them. */
 function reviewActions(env: NextEnv, job: Job, config: Config): Action[] {
   const base = { jobId: job.id };
+  if (openSlices(job).length === 0) return [{ ...base, key: `wait:${job.id}`, kind: "waiting", reason: "every slice is merged; the next refresh finishes the job" }];
   const done = env.reviewsDone?.[job.id] ?? [];
   const todo = selectReviewers(job).filter((n) => !done.includes(n));
   if (todo.length === 0) return [{ ...base, key: `review-done:${job.id}:${reviewRound(job)}`, kind: "cli", args: ["review-done", job.id] }];
@@ -235,17 +251,30 @@ export function nextActions(jobs: Job[], config: Config, running: string[], env:
   let slots = sorted.filter((j) => HOLDS_SLOT.includes(j.state) || (j.state === "queued" && inFlight.has(`start:${j.id}`))).length;
   const out: Action[] = [];
   for (const job of sorted) {
+    // one broken job must never stop the others
+    try {
+      slots = jobActions(job, config, inFlight, env, slots, out);
+    } catch (e) {
+      out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `cannot work out the next step: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
+  return out;
+}
+
+/** The actions of one job, appended to `out`; returns the queue slots taken so far. */
+function jobActions(job: Job, config: Config, inFlight: Set<string>, env: NextEnv, slots: number, out: Action[]): number {
+  {
     if (HOLDS_SLOT.includes(job.state) || job.state === "queued") {
       const cost = env.costs?.[job.id] ?? null;
       if (overBudget(config.maxCostUsdPerJob, job, cost)) {
         const limit = costLimit(config.maxCostUsdPerJob, job)!;
         out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `cost $${cost!.toFixed(2)} passed the limit of $${limit.toFixed(2)}` });
-        continue;
+        return slots;
       }
     }
     if (job.state === "queued") {
       const key = `start:${job.id}`;
-      if (inFlight.has(key)) continue;
+      if (inFlight.has(key)) return slots;
       if (slots < config.concurrency) {
         slots++;
         out.push({ key, jobId: job.id, kind: "cli", args: ["start", job.id] });
@@ -262,5 +291,5 @@ export function nextActions(jobs: Job[], config: Config, running: string[], env:
       if (!inFlight.has(key)) out.push({ key, jobId: job.id, kind: "cli", args: ["publish", job.id] });
     }
   }
-  return out;
+  return slots;
 }

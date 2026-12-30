@@ -2,7 +2,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
-import { approvalsValid, approve, documentFacts } from "../src/job/approvals.js";
+import { approvalsValid, approveJob, documentFacts } from "../src/job/approvals.js";
+import { resolveJob as resolveForApprove } from "../src/job/store.js";
+import type { Project as ApproveProject } from "../src/paths.js";
+
+/** The real entry point of `vost approve`, by reference. */
+const approve = async (project: ApproveProject, ref: string) => (await approveJob(project, await resolveForApprove(project, ref))).job;
 import { createJob, jobDir, resolveJob, updateJob } from "../src/job/store.js";
 import { transition } from "../src/job/transitions.js";
 import { findProject } from "../src/paths.js";

@@ -8,7 +8,7 @@ export type RunResult = {
   spawnError?: string;
 };
 
-export type RunOpts = { cwd: string; input?: string; timeoutMs?: number };
+export type RunOpts = { cwd: string; input?: string; timeoutMs?: number; env?: Record<string, string> };
 
 export type Runner = (cmd: string, args: string[], opts: RunOpts) => Promise<RunResult>;
 
@@ -35,7 +35,7 @@ export const run: Runner = (cmd, args, opts) =>
       cwd: opts.cwd,
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", ...opts.env },
     });
 
     child.stdout.setEncoding("utf8").on("data", (d: string) => (stdout += d));

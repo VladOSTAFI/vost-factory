@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { baseline } from "./baseline.js";
 import { loadConfig } from "./config.js";
 import { blocked, refused } from "./errors.js";
-import { documentFacts } from "./job/approvals.js";
+import { documentFacts, requireApproved } from "./job/approvals.js";
 import type { Job } from "./job/schema.js";
 import { listJobs, resolveJob, updateJob } from "./job/store.js";
 import { transition } from "./job/transitions.js";
@@ -21,10 +21,12 @@ export async function startJob(project: Project, found: Job): Promise<Job> {
   const slots = async () => (await listJobs(project)).filter((j) => j.id !== found.id && HOLDS_SLOT.includes(j.state)).length;
   if ((await slots()) >= config.concurrency) throw refused(`no queue slot is free (concurrency ${config.concurrency})`);
 
-  const result = await baseline(project, found);
-  if (result.verdict !== "pass") throw blocked(`the baseline checks on ${config.base} did not pass; job ${found.id} is blocked`);
-
+  // the approvals are checked first: an edited document blocks the job before any baseline work
+  await requireApproved(project, found, ["queued"], `vost start ${found.id}`);
   const facts = await documentFacts(project, found);
+  const result = await baseline(project, found);
+  if (result.verdict !== "pass") throw blocked(`the baseline checks on ${found.base} did not pass; job ${found.id} is blocked`);
+
   return withLock(join(project.vostDir, "slots.lock"), async () => {
     const slotFree = (await slots()) < config.concurrency;
     return updateJob(project, found.id, (j) => {

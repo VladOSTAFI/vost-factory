@@ -1,7 +1,7 @@
 import type { Command } from "../cli.js";
 import { approvalsValid } from "../job/approvals.js";
 import type { Job } from "../job/schema.js";
-import { listJobs, resolveJob } from "../job/store.js";
+import { listJobsDetailed, resolveJob } from "../job/store.js";
 import { findProject } from "../paths.js";
 import { leftoverWorktrees, refreshJobs } from "../refresh.js";
 import { refFrom } from "./common.js";
@@ -14,6 +14,7 @@ export function waitingFor(job: Job): string {
     case "plan_review":
       return "approve the plan (/vost:approve) or send it back (/vost:revise)";
     case "blocked":
+      if (job.approvalBlocked) return "a document changed after approval: approve it again (/vost:approve) or send it back (/vost:revise)";
       return "answer the question in blocked.md (/vost:answer)";
     case "pr_review":
       return "review the PRs, then merge or send feedback";
@@ -47,12 +48,18 @@ export const statusCommand: Command = {
       if (left.length > 0) ctx.out(`worktrees kept (uncommitted changes, remove them yourself when done):\n${left.map((d) => `  ${d}\n`).join("")}`);
       return 0;
     }
-    const jobs = await refreshJobs(project, await listJobs(project), (w) => ctx.err(`vost: warning: ${w}\n`));
+    const { jobs: found, broken } = await listJobsDetailed(project);
+    const jobs = await refreshJobs(project, found, (w) => ctx.err(`vost: warning: ${w}\n`));
     if (ctx.json) {
-      ctx.out(`${JSON.stringify(jobs.map((j) => ({ id: j.id, title: j.title, state: j.state, waitingFor: waitingFor(j) || null })), null, 2)}\n`);
+      const rows = [
+        ...jobs.map((j) => ({ id: j.id, title: j.title, state: j.state, waitingFor: waitingFor(j) || null })),
+        ...broken.map((b) => ({ id: b.id, title: null, state: "unreadable", waitingFor: "fix or remove its job.json", problem: b.problem })),
+      ];
+      ctx.out(`${JSON.stringify(rows, null, 2)}\n`);
       return 0;
     }
-    if (jobs.length === 0) {
+    for (const b of broken) ctx.out(`${b.id.padEnd(28)} ${"unreadable".padEnd(14)} ${b.problem.split("\n")[0]}\n`);
+    if (jobs.length === 0 && broken.length === 0) {
       ctx.out("No jobs yet.\n");
       return 0;
     }

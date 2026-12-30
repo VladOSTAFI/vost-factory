@@ -64,10 +64,10 @@ Confirm the detected checks. Then:
 ```
 
 1. **Design.** Claude asks questions, writes `design.md` and stops. Read it. Either `/vost:revise 003-add-a-csv-export <what to change>` or `/vost:approve 003-add-a-csv-export`.
-2. **Plan.** Claude writes `plan.md`, split into slices (one slice becomes one PR) with branch names such as `feature/csv-export-serializer` and `feature/csv-export-button`. Revise or approve again. Changing either document after approving it cancels the approval: it has to be approved again.
+2. **Plan.** Claude writes `plan.md`, split into slices (one slice becomes one PR) with branch names such as `feature/csv-export-serializer` and `feature/csv-export-button`. Revise or approve again. Changing either document after approving it cancels the approval: no branch is created, no slice is prepared, gated or finished until it is approved again. A job whose document changed is blocked; `/vost:approve <id>` approves the changed document (a changed design also needs the plan approved again), or `/vost:revise <id>` sends a queued job back.
 3. **Queue.** After the second approval the job runs without you: the baseline checks run on the base branch, then each slice is built in its own worktree (a fresh implementer per task, a reviewer for every task), and the checks run as a gate. A slice with failing checks goes back for a fix and never reaches a PR.
 4. **Final review.** Code (always), security and UI reviewers (when the plan marks those surfaces) review the whole stack. Findings go back to the slices they belong to; the slices above are restacked and gated again.
-5. **Publish.** The CLI pushes the branches and opens draft PRs in stack order, with a title and a body that list what changed, the checks and the decisions made without you.
+5. **Publish.** The CLI pushes the branches and opens draft PRs in stack order, with a title and a body that list what changed, the checks and the decisions made without you. Every run of `publish` (also after feedback) rewrites the title and body of every open PR of the job, so edit them on GitHub only after the job is done.
 6. **You.** Review the PRs on GitHub. If something needs to change:
 
    ```
@@ -112,7 +112,7 @@ Branches are named `feature/<ticket or slug>`; the job ID never appears in a bra
 
 ## Branch protection
 
-Approvals and merges are guarded by a `PreToolUse` hook: it denies `vost approve` in every command the model runs, and it denies `git push`, `gh stack submit|push|sync|merge` and `gh pr ready|merge|review` for factory agents and the session that runs the queue. The CLI itself has no command that merges or marks a PR ready.
+Approvals and merges are guarded by a `PreToolUse` hook: it denies `vost approve` in every command the model runs, and it denies `git push`, `gh stack submit|push|sync|merge`, `gh pr ready|merge|review|create|edit` and writing `gh api` calls for factory agents and the session that runs the queue. For the Write and Edit tools it denies every session writing the CLI's state under `.vost/` (job.json, config.json, baseline.json, runner.lock, pending-protected.json, events.jsonl), and factory agents writing anything there besides the ledger, their slice folder, review and feedback results and `tmp/`. The CLI itself has no command that merges or marks a PR ready.
 
 The hook reads command text, so it protects against mistakes. It is not a security boundary. For a real one, turn on GitHub branch protection for your base branch with a required review (and ideally required status checks).
 

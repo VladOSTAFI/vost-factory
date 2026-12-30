@@ -23,12 +23,12 @@ async function readCache(project: Project): Promise<Cached | null> {
 }
 
 /**
- * Runs the checks on the base branch in a throwaway worktree. Cached in .vost/baseline.json by
+ * Runs the checks on the job's base branch in a throwaway worktree. Cached in .vost/baseline.json by
  * base commit and config hash. A baseline that is not green blocks the job.
  */
 export async function baseline(project: Project, job: Job): Promise<GateResult> {
   const { config, sha256 } = await loadConfig(project);
-  const commit = await baseCommit(project, config.remote, config.base);
+  const commit = await baseCommit(project, config.remote, job.base);
 
   const logPath = join(jobDir(project, job.id), "baseline.log");
   await mkdir(project.vostDir, { recursive: true });
@@ -71,7 +71,7 @@ export async function baseline(project: Project, job: Job): Promise<GateResult> 
     await blockJob(
       project,
       job,
-      `The baseline checks on ${config.base} (${commit.slice(0, 10)}) are not green${bad.length ? `: ${bad.join(", ")}` : " (the environment could not run them)"}. The log is ${logPath}.`,
+      `The baseline checks on ${job.base} (${commit.slice(0, 10)}) are not green${bad.length ? `: ${bad.join(", ")}` : " (the environment could not run them)"}. The log is ${logPath}.`,
       "Fix the base branch or the checks, then answer with /vost:answer to run the baseline again.",
     );
   }

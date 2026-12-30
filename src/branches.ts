@@ -1,15 +1,7 @@
 import { loadConfig } from "./config.js";
 import { blocked } from "./errors.js";
 import { run } from "./exec.js";
-import type { Job } from "./job/schema.js";
-import { slugify } from "./job/store.js";
 import type { Project } from "./paths.js";
-
-/** SPEC section 5, Branches. The job ID never appears in the name. */
-export function suggestBranch(job: Job, slice: { title: string }, total: number): string {
-  const stem = job.source.ticket ?? slugify(job.title);
-  return total <= 1 ? `feature/${stem}` : `feature/${stem}-${slugify(slice.title)}`;
-}
 
 export type BranchProblem = {
   name: string;

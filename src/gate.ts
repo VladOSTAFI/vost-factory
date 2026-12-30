@@ -6,6 +6,7 @@ import { runChecks, type CheckResult } from "./checks.js";
 import { loadConfig } from "./config.js";
 import { refused } from "./errors.js";
 import { gitOut } from "./git.js";
+import { requireApproved } from "./job/approvals.js";
 import { blockJob } from "./job/blocking.js";
 import type { Job, Slice } from "./job/schema.js";
 import { jobDir, resolveJob, updateJob } from "./job/store.js";
@@ -56,6 +57,7 @@ async function protectedChanges(worktree: string, parent: string, commit: string
  */
 export async function gate(project: Project, job: Job, n: number): Promise<GateResult> {
   const fresh = await resolveJob(project, job.id);
+  await requireApproved(project, fresh, ["building"], `vost gate ${fresh.id} ${n}`);
   const slice = fresh.slices.find((s) => s.n === n);
   if (!slice) throw refused(`job ${fresh.id} has no slice ${n}`);
   if (slice.parentCommit === null) throw refused(`slice ${n} has not been prepared; run vost prepare first`);
@@ -75,7 +77,8 @@ export async function gate(project: Project, job: Job, n: number): Promise<GateR
   const finish = async (r: GateResult, reason: string | null, question = ""): Promise<GateResult> => {
     await writeFile(join(sliceDir, `gate-${k}.json`), `${JSON.stringify(r, null, 2)}\n`);
     const recorded = r.verdict === "blocked" ? null : { verdict: r.verdict, commit, parent: base.parent, configSha256: sha256 };
-    const afterState = r.verdict === "pass" ? ("passed" as const) : ("building" as const);
+    // a blocked gate stays at the gate: after /vost:approve or /vost:answer the gate runs again (no new slice-lead run)
+    const afterState = r.verdict === "pass" ? ("passed" as const) : r.verdict === "fail" ? ("building" as const) : ("gating" as const);
     await updateJob(project, fresh.id, (j) => ({
       ...j,
       slices: j.slices.map((s) => (s.n === n ? { ...s, headCommit: commit, attempt: r.verdict === "pass" ? 0 : r.verdict === "fail" ? s.attempt + 1 : s.attempt, gateLog: k, state: afterState, gate: recorded } : s)),

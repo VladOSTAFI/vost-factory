@@ -1,21 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { checkBranches, suggestBranch } from "../src/branches.js";
-import { JobSchema, type Job } from "../src/job/schema.js";
+import { checkBranches } from "../src/branches.js";
 import { findProject } from "../src/paths.js";
 import { git, makeRepo, tmpDir } from "./helpers.js";
-
-const job = (over: Partial<Job["source"]> = {}, title = "Export CSV"): Job =>
-  JobSchema.parse({
-    schemaVersion: 1,
-    id: "003-export-csv",
-    title,
-    source: { type: "text", ref: "inline", sha256: "a".repeat(64), ...over },
-    base: "main",
-    state: "plan",
-    createdAt: "x",
-    updatedAt: "x",
-  });
 
 async function withRemote() {
   const repo = makeRepo();
@@ -25,19 +12,6 @@ async function withRemote() {
   git(repo, "push", "-q", "origin", "main");
   return { repo, bare, project: await findProject(repo) };
 }
-
-describe("suggestBranch", () => {
-  it("suggests feature/ENG-123 for one slice and feature/ENG-123-serializer in a stack", () => {
-    const j = job({ type: "linear", ticket: "ENG-123" });
-    expect(suggestBranch(j, { title: "CSV serializer" }, 1)).toBe("feature/ENG-123");
-    expect(suggestBranch(j, { title: "Serializer" }, 2)).toBe("feature/ENG-123-serializer");
-  });
-
-  it("uses the title slug without a ticket, and never the job ID", () => {
-    expect(suggestBranch(job(), { title: "x" }, 1)).toBe("feature/export-csv");
-    expect(suggestBranch(job(), { title: "Export button" }, 2)).toBe("feature/export-csv-export-button");
-  });
-});
 
 describe("checkBranches", () => {
   it("accepts free names", async () => {

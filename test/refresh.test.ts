@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { leftoverWorktrees, refresh, refreshJob, refreshJobs } from "../src/refresh.js";
+import { leftoverWorktrees, refreshJob, refreshJobs } from "../src/refresh.js";
 import { worktreePath } from "../src/worktrees.js";
 import { cleanupAfterEach, makeProject } from "./factory.js";
 import { FAKE_GH, fakeGh } from "./fakegh.js";
@@ -14,7 +14,7 @@ describe("refresh", () => {
   it("one of three PRs merged keeps the job in pr_review", async () => {
     const t = await openPrs();
     t.setState(1, "MERGED");
-    const job = await refresh(t.project, await t.reload(), opts);
+    const job = (await refreshJob(t.project, await t.reload(), opts)).job;
     expect(job.state).toBe("pr_review");
     expect(job.slices.map((s) => s.state)).toEqual(["merged", "passed", "passed"]);
     expect((await t.reload()).slices[0]!.state).toBe("merged");
@@ -75,7 +75,7 @@ describe("refresh", () => {
   it("a job without PRs never calls gh", async () => {
     const t = await makeProject(undefined, 1);
     const gh = fakeGh();
-    await refresh(t.project, await t.reload(), opts);
+    await refreshJob(t.project, await t.reload(), opts);
     expect(gh.calls()).toEqual([]);
   });
 });

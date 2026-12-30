@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { encodeCwd, jobCost, messageCost, overBudget } from "../src/cost.js";
+import { encodeCwd, jobCosts, messageCost, overBudget, type CostOpts } from "../src/cost.js";
+import type { Job } from "../src/job/schema.js";
+import type { Project } from "../src/paths.js";
+
+/** The cost of one job through the real entry point (jobCosts, as vost next calls it). */
+const jobCost = async (project: Project, job: Job, opts: CostOpts = {}) => (await jobCosts(project, [job], opts)).get(job.id) ?? null;
 import { jobDir } from "../src/job/store.js";
 import { parseConfig } from "../src/config.js";
 import { nextActions } from "../src/next.js";

@@ -149,10 +149,6 @@ export async function jobCosts(project: Project, jobs: Job[], opts: CostOpts = {
   }));
 }
 
-export async function jobCost(project: Project, job: Job, opts: CostOpts = {}): Promise<number | null> {
-  return (await jobCosts(project, [job], opts)).get(job.id) ?? null;
-}
-
 /** The limit a job may reach before `next` blocks it; null when no limit is configured. */
 export const costLimit = (maxCostUsdPerJob: number | null, job: Job): number | null => (maxCostUsdPerJob === null ? null : maxCostUsdPerJob + job.costExtraUsd);
 

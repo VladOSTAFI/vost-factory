@@ -22,7 +22,7 @@ Write the change request to a file with the Write tool, verbatim, at `.vost/tmp/
 
 If the id or the text is missing, ask the user instead of guessing. If the CLI refuses, show its message. After it succeeds, tell the user the job went back to `design` or `plan` and start on the requested changes in the job folder (`revisions.md` there holds the request, and its path is printed by the command):
 
-- back in `design`: invoke the `vost:brainstorming` skill, change `design.md` as requested (asking questions only where the request leaves something open), then run `vost submit <job id>` and ask the user to run `/vost:approve <job id>`;
-- back in `plan`: invoke the `vost:writing-plans` skill, change `plan.md` (and its `vost-slices` block) as requested, then run `vost submit <job id>` and ask the user to run `/vost:approve <job id>`.
+- back in `design`: invoke the `vost:brainstorming` skill, change `design.md` as requested (asking questions only where the request leaves something open), then run `"${CLAUDE_PLUGIN_ROOT}/bin/vost" submit <job id>` and ask the user to run `/vost:approve <job id>`;
+- back in `plan`: invoke the `vost:writing-plans` skill, change `plan.md` (and its `vost-slices` block) as requested, then run `"${CLAUDE_PLUGIN_ROOT}/bin/vost" submit <job id>` and ask the user to run `/vost:approve <job id>`.
 
 Never edit a document that is waiting for approval without sending it back first, and never run `vost approve`.

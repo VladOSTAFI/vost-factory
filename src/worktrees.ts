@@ -6,6 +6,7 @@ import { blocked, refused } from "./errors.js";
 import { gitOut } from "./git.js";
 import { baseCommit, runSetup } from "./base.js";
 import { baseline } from "./baseline.js";
+import { requireApproved } from "./job/approvals.js";
 import { blockJob } from "./job/blocking.js";
 import type { Job, Slice } from "./job/schema.js";
 import { jobDir, updateJob } from "./job/store.js";
@@ -28,9 +29,12 @@ async function branchExists(project: Project, branch: string): Promise<boolean> 
 
 /**
  * Creates the slice's branch and worktree from the right parent, runs `setup`, and records
- * `worktree`, `parentCommit` and `headCommit`. A second call reuses the worktree.
+ * `worktree`, `parentCommit` and `headCommit`. A second call reuses the worktree. Runs only while the
+ * job is building with both approvals valid. A branch (and worktree) left behind by an interrupted
+ * call is adopted when it still points at the expected parent, so it holds nothing of anyone else.
  */
 export async function prepareSlice(project: Project, job: Job, n: number): Promise<Slice> {
+  await requireApproved(project, job, ["building"], `vost prepare ${job.id} ${n}`);
   const slice = sliceOf(job, n);
   const { config } = await loadConfig(project);
   const dir = worktreePath(project, slice);
@@ -43,7 +47,7 @@ export async function prepareSlice(project: Project, job: Job, n: number): Promi
 
   let parent: string;
   if (n === 1) {
-    parent = await baseCommit(project, config.remote, config.base);
+    parent = await baseCommit(project, config.remote, job.base);
   } else {
     const prev = sliceOf(job, n - 1);
     if (prev.state !== "passed" || prev.gate?.verdict !== "pass" || prev.headCommit === null) {
@@ -53,14 +57,27 @@ export async function prepareSlice(project: Project, job: Job, n: number): Promi
   }
   if (n === 1) {
     const result = await baseline(project, job);
-    if (result.verdict !== "pass") throw blocked(`the baseline checks on ${config.base} did not pass; job ${job.id} is blocked`);
+    if (result.verdict !== "pass") throw blocked(`the baseline checks on ${job.base} did not pass; job ${job.id} is blocked`);
   }
 
-  if (existsSync(dir)) throw refused(`${dir} already exists and is not a worktree of this job`);
-  if (await branchExists(project, slice.branch)) throw refused(`branch ${slice.branch} already exists; the factory never reuses a branch it did not create`);
   await mkdir(dirname(dir), { recursive: true });
-  const add = await git(project, ["worktree", "add", "-b", slice.branch, dir, parent]);
-  if (add.code !== 0) throw blocked(`cannot create the worktree for ${slice.branch}: ${failText(add)}`);
+  if (await branchExists(project, slice.branch)) {
+    // adopt only our own leftover: the branch has no commit of its own and any worktree there is on that branch
+    const tip = await gitOut(project.root, ["rev-parse", `refs/heads/${slice.branch}`]);
+    if (tip !== parent) throw refused(`branch ${slice.branch} already exists; the factory never reuses a branch it did not create`);
+    if (existsSync(join(dir, ".git"))) {
+      if ((await gitOut(dir, ["rev-parse", "--abbrev-ref", "HEAD"])) !== slice.branch) throw refused(`${dir} already exists and is not a worktree of this job`);
+    } else {
+      await git(project, ["worktree", "prune"]);
+      if (existsSync(dir) && (await readdir(dir)).length > 0) throw refused(`${dir} already exists and is not a worktree of this job`);
+      const add = await git(project, ["worktree", "add", dir, slice.branch]);
+      if (add.code !== 0) throw blocked(`cannot create the worktree for ${slice.branch}: ${failText(add)}`);
+    }
+  } else {
+    if (existsSync(dir)) throw refused(`${dir} already exists and is not a worktree of this job`);
+    const add = await git(project, ["worktree", "add", "-b", slice.branch, dir, parent]);
+    if (add.code !== 0) throw blocked(`cannot create the worktree for ${slice.branch}: ${failText(add)}`);
+  }
 
   const logPath = join(jobDir(project, job.id), "slices", String(n), "setup.log");
   const failed = await runSetup(config.setup, dir, logPath);

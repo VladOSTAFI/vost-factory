@@ -32,18 +32,20 @@ const full: Facts = {
   roundsLeft: true,
   prsOpen: true,
   allPrsMerged: true,
+  nothingBuilt: true,
 };
 
-// SPEC section 4, written out independently of the implementation.
+// SPEC section 4, written out independently of the implementation, plus the recovery edges: queued -> design/plan
+// (a document changed after approval) and building/reviewing/publishing -> done (every PR merged on GitHub).
 const SPEC_EDGES: Record<string, string[]> = {
   design: ["design_review"],
   design_review: ["plan", "design"],
   plan: ["plan_review"],
   plan_review: ["queued", "plan", "design"],
-  queued: ["building"],
-  building: ["reviewing"],
-  reviewing: ["publishing", "building"],
-  publishing: ["pr_review"],
+  queued: ["building", "plan", "design"],
+  building: ["reviewing", "done"],
+  reviewing: ["publishing", "building", "done"],
+  publishing: ["pr_review", "done"],
   pr_review: ["building", "done"],
 };
 const BLOCKABLE = ["queued", "building", "reviewing", "publishing"];
@@ -57,7 +59,7 @@ describe("transition", () => {
         let allowed = (SPEC_EDGES[from] ?? []).includes(to);
         if (to === "blocked") allowed = BLOCKABLE.includes(from);
         if (to === "cancelled") allowed = from !== "done" && from !== "cancelled";
-        if (from === "blocked") allowed = to === "building" || to === "cancelled";
+        if (from === "blocked") allowed = ["building", "cancelled", "design", "plan", "done"].includes(to);
         if (allowed) {
           expect(() => transition(j, to, full), `${from} -> ${to}`).not.toThrow();
         } else {
@@ -102,6 +104,23 @@ describe("transition", () => {
     const toDesign = transition(job("plan_review"), "design", {});
     expect(toDesign.approvals).toEqual({ design: null, plan: null });
     expect(transition(job("reviewing", { round: 1 }), "building", full).round).toBe(2);
+  });
+
+  it("recovery edges: a queued or blocked job goes back to design or plan, dropping approvals; merged PRs finish any active job", () => {
+    expect(transition(job("queued"), "plan", {}).approvals.plan).toBeNull();
+    expect(transition(job("queued"), "design", {}).approvals).toEqual({ design: null, plan: null });
+    const b = job("blocked", { resumeState: "building", approvalBlocked: true });
+    expect(() => transition(b, "plan", {})).toThrow(/already built/);
+    const toPlan = transition(b, "plan", { nothingBuilt: true });
+    expect(toPlan).toMatchObject({ state: "plan", resumeState: null, approvalBlocked: false });
+    expect(toPlan.approvals.plan).toBeNull();
+    expect(transition(b, "design", { nothingBuilt: true }).approvals).toEqual({ design: null, plan: null });
+    for (const from of ["building", "reviewing", "publishing"] as const) {
+      expect(() => transition(job(from), "done", { allPrsMerged: false })).toThrow(/merged/);
+      expect(transition(job(from), "done", { allPrsMerged: true }).state).toBe("done");
+    }
+    expect(() => transition(b, "done", {})).toThrow(/merged/);
+    expect(transition(b, "done", { allPrsMerged: true })).toMatchObject({ state: "done", resumeState: null });
   });
 
   it("does not mutate its input", () => {

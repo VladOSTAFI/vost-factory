@@ -8,7 +8,7 @@ import { loadConfig } from "../config.js";
 import { blocked, refused, usageError } from "../errors.js";
 import { gitOut } from "../git.js";
 import { blockJob } from "../job/blocking.js";
-import { docPath } from "../job/approvals.js";
+import { docPath, requireApproved } from "../job/approvals.js";
 import type { Job, Slice } from "../job/schema.js";
 import { jobDir, resolveJob, updateJob } from "../job/store.js";
 import { findProject, type Project } from "../paths.js";
@@ -46,6 +46,7 @@ async function fail(project: Project, job: Job, n: number, sliceDir: string, rea
     await writeFile(join(sliceDir, "finish-feedback.md"), `# The CLI refused to finish slice ${n}\n\n${reason}\n`);
     throw refused(`slice ${n} is not finished: ${reason} (the slice-lead gets one more run)`);
   }
+  await rm(marker, { force: true });
   await blockJob(
     project,
     job,
@@ -62,6 +63,7 @@ async function fail(project: Project, job: Job, n: number, sliceDir: string, rea
  */
 export async function finishSlice(project: Project, found: Job, n: number): Promise<Slice> {
   const job = await resolveJob(project, found.id);
+  await requireApproved(project, job, ["building"], `vost slice-done ${job.id} ${n}`);
   const slice = sliceOf(job, n);
   if (slice.state === "gating" || slice.state === "passed") return slice;
   if (slice.state !== "building") throw refused(`slice ${n} is in state ${slice.state}, not building`);

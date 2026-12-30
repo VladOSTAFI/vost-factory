@@ -9,6 +9,7 @@ import { usageError } from "../errors.js";
 import { listJobs, updateJob } from "../job/store.js";
 import { nextActions, type NextEnv } from "../next.js";
 import { readRestackMarker } from "../restack.js";
+import { currentAnswer } from "../job/answers.js";
 import { reviewsDone } from "../reviews.js";
 import { findProject, type Project } from "../paths.js";
 import { refreshJobs } from "../refresh.js";
@@ -32,7 +33,18 @@ async function refreshCosts(project: Project, jobs: Job[], max: number | null) {
   const active = jobs.filter((j) => COSTED.includes(j.state));
   const costs = active.length > 0 ? await jobCosts(project, active).catch(() => new Map<string, number | null>()) : new Map<string, number | null>();
   for (const j of active) {
-    const cost = costs.get(j.id) ?? null;
+    try {
+      blockedAny = (await costOne(project, j, costs.get(j.id) ?? null, max, byJob)) || blockedAny;
+    } catch {
+      byJob[j.id] = null;
+    }
+  }
+  return { byJob, blockedAny };
+}
+
+async function costOne(project: Project, j: Job, cost: number | null, max: number | null, byJob: Record<string, number | null>): Promise<boolean> {
+  let blockedAny = false;
+  {
     byJob[j.id] = cost;
     if (cost !== null && cost !== j.costUsd) await updateJob(project, j.id, (x) => ({ ...x, costUsd: cost }));
     if (BLOCKABLE.includes(j.state) && overBudget(max, j, cost)) {
@@ -43,7 +55,7 @@ async function refreshCosts(project: Project, jobs: Job[], max: number | null) {
       if (after.state === "blocked") blockedAny = true;
     }
   }
-  return { byJob, blockedAny };
+  return blockedAny;
 }
 
 export const nextCommand: Command = {
@@ -58,16 +70,26 @@ export const nextCommand: Command = {
     }
     if (args.length !== (i >= 0 ? 2 : 0)) throw usageError("usage: vost next [--running <key,key>]");
     const project = await findProject(ctx.cwd);
-    const { config } = await loadConfig(project);
-    let jobs = await refreshJobs(project, await listJobs(project), (w) => ctx.err(`vost: warning: ${w}\n`));
+    const { config, sha256 } = await loadConfig(project);
+    const warn = (w: string) => ctx.err(`vost: warning: ${w}\n`);
+    // a job with an action in flight is never rebased under its agent
+    const busy = (id: string) => running.some((k) => k.split(":")[1] === id);
+    let jobs = await refreshJobs(project, await listJobs(project, warn), warn, {}, (j) => !busy(j.id));
     const costs = await refreshCosts(project, jobs, config.maxCostUsdPerJob);
     if (costs.blockedAny) jobs = await listJobs(project);
-    const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, conflicts: {}, costs: costs.byJob };
+    const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, conflicts: {}, answers: {}, costs: costs.byJob, configSha256: sha256 };
     for (const j of jobs) {
-      if (j.state === "reviewing") env.reviewsDone![j.id] = await reviewsDone(project, j);
-      if (j.state === "building") {
-        const marker = await readRestackMarker(project, j.id);
-        if (marker) env.conflicts![j.id] = marker;
+      // a job whose files cannot be read is skipped with a warning; the other jobs go on
+      try {
+        if (j.state === "reviewing") env.reviewsDone![j.id] = await reviewsDone(project, j);
+        if (j.state === "building") {
+          const answer = await currentAnswer(project, j);
+          if (answer) env.answers![j.id] = answer;
+          const marker = await readRestackMarker(project, j.id);
+          if (marker) env.conflicts![j.id] = marker;
+        }
+      } catch (e) {
+        warn(`job ${j.id}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     const actions = nextActions(jobs, config, running, env);

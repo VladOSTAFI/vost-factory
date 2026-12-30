@@ -1,6 +1,6 @@
 ---
 name: systematic-debugging
-description: Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes
+description: "Use inside a vost job, when a factory agent meets a failing test, a red gate or unexpected behavior in a slice: find the root cause before fixing."
 ---
 
 # Systematic Debugging

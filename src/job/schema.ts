@@ -71,6 +71,8 @@ export const JobSchema = z.strictObject({
   /** Protected files approved by the user, each bound to the exact content hash. */
   allowedProtected: z.array(z.strictObject({ path: z.string().min(1), blobSha: z.string().min(1) })).default([]),
   round: z.number().int().min(0).default(0),
+  /** Final review rounds granted beyond maxRounds: one each time a maxRounds block of the final review is answered. */
+  extraReviewRounds: z.number().int().min(0).default(0),
   /** Slices (ascending) that still have to fix the findings of the last final review. */
   pendingFixes: z.array(z.number().int().min(1)).default([]),
   /** Number of feedback rounds the user sent after the PRs were opened (reviews and fix briefs of each live in their own folder). */
@@ -83,6 +85,8 @@ export const JobSchema = z.strictObject({
   costExtraUsd: z.number().min(0).default(0),
   /** True while the job is blocked because it passed the cost limit. */
   costBlocked: z.boolean().default(false),
+  /** True while the job is blocked because design.md or plan.md changed after approval (/vost:approve re-approves). */
+  approvalBlocked: z.boolean().default(false),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

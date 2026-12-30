@@ -5,6 +5,7 @@ import type { Command } from "../cli.js";
 import { git } from "../base.js";
 import { blocked, refused, usageError } from "../errors.js";
 import { gitOut } from "../git.js";
+import { requireApproved } from "../job/approvals.js";
 import { blockJob } from "../job/blocking.js";
 import type { Job } from "../job/schema.js";
 import { jobDir, resolveJob, updateJob } from "../job/store.js";
@@ -19,7 +20,7 @@ import { parseSliceArg } from "./gate.js";
  */
 export async function finishFix(project: Project, found: Job, n: number): Promise<Job> {
   const job = await resolveJob(project, found.id);
-  if (job.state !== "building") throw refused(`job ${job.id} is in state ${job.state}, not building`);
+  await requireApproved(project, job, ["building"], `vost fix-done ${job.id} ${n}`);
   const slice = job.slices.find((s) => s.n === n);
   if (!slice) throw refused(`job ${job.id} has no slice ${n}`);
   if (!job.pendingFixes.includes(n)) throw refused(`slice ${n} has no review findings to fix`);

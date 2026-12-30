@@ -5,7 +5,12 @@ import { main } from "../src/cli.js";
 import { baseline } from "../src/baseline.js";
 import { gate, gateValid } from "../src/gate.js";
 import { createJob } from "../src/job/store.js";
-import { approve } from "../src/job/approvals.js";
+import { approveJob } from "../src/job/approvals.js";
+import { resolveJob as resolveForApprove } from "../src/job/store.js";
+import type { Project as ApproveProject } from "../src/paths.js";
+
+/** The real entry point of `vost approve`, by reference. */
+const approve = async (project: ApproveProject, ref: string) => (await approveJob(project, await resolveForApprove(project, ref))).job;
 import { prepareSlice, worktreePath } from "../src/worktrees.js";
 import { baseConfig, cleanupAfterEach, makeProject } from "./factory.js";
 import { git } from "./helpers.js";
@@ -122,7 +127,7 @@ describe("gate", () => {
     expect(await main(["approve", job.id], { cwd: repo, out: (s) => out.push(s), err: () => {} })).toBe(0);
     expect(out.join("")).toContain(WORKFLOW);
     const approved = await reload();
-    expect(approved.state).toBe("queued");
+    expect(approved.state).toBe("building");
     expect(approved.allowedProtected).toEqual([{ path: WORKFLOW, blobSha: git(dir, "rev-parse", `HEAD:${WORKFLOW}`) }]);
     expect((await gate(project, approved, 1)).verdict).toBe("pass");
 
@@ -194,7 +199,7 @@ describe("baseline", () => {
     const [a, b] = await Promise.all([baseline(p.project, p.job), baseline(p.project, other)]);
     expect(a.verdict).toBe("pass");
     expect(b.verdict).toBe("pass");
-    expect((await p.reload()).state).toBe("queued");
+    expect((await p.reload()).state).toBe("building");
   }, 20_000);
 
   it("a red baseline is not cached: making the checks green without a new commit passes on retry", async () => {

@@ -17,20 +17,29 @@ export type Facts = Partial<{
   /** All PRs are open and the stack order is verified. */
   prsOpen: boolean;
   allPrsMerged: boolean;
+  /** No slice has been prepared yet (a new plan would replace `slices`, so built work must not be thrown away). */
+  nothingBuilt: boolean;
 }>;
 
-/** SPEC section 4. `blocked` and `cancelled` have their own rules below. */
+/**
+ * SPEC section 4, plus two recovery edges: a queued (or blocked) job whose document changed after approval can be
+ * sent back to design or plan (/vost:revise), and an active job whose PRs were all merged on GitHub is done.
+ * `blocked` and `cancelled` have their own rules below.
+ */
 const EDGES: Partial<Record<State, readonly State[]>> = {
   design: ["design_review"],
   design_review: ["plan", "design"],
   plan: ["plan_review"],
   plan_review: ["queued", "plan", "design"],
-  queued: ["building"],
-  building: ["reviewing"],
-  reviewing: ["publishing", "building"],
-  publishing: ["pr_review"],
+  queued: ["building", "plan", "design"],
+  building: ["reviewing", "done"],
+  reviewing: ["publishing", "building", "done"],
+  publishing: ["pr_review", "done"],
   pr_review: ["building", "done"],
 };
+
+/** Where a blocked job can go other than back to its resume state. */
+const FROM_BLOCKED: readonly State[] = ["design", "plan", "done"];
 
 const BLOCKABLE: readonly State[] = ["queued", "building", "reviewing", "publishing"];
 const FINISHED: readonly State[] = ["done", "cancelled"];
@@ -55,6 +64,15 @@ export function transition(job: Job, to: State, facts: Facts): Job {
     need(!FINISHED.includes(from), `job ${job.id} is finished (${from}) and cannot be cancelled`);
     return { ...next, resumeState: null };
   }
+  if (from === "blocked" && FROM_BLOCKED.includes(to)) {
+    if (to === "done") {
+      need(facts.allPrsMerged, "not every PR is merged");
+      return { ...next, resumeState: null, costBlocked: false, approvalBlocked: false };
+    }
+    need(facts.nothingBuilt, `job ${job.id} already built slices from the approved plan, so it cannot go back to ${to}`);
+    const approvals = to === "design" ? { design: null, plan: null } : { ...job.approvals, plan: null };
+    return { ...next, resumeState: null, costBlocked: false, approvalBlocked: false, approvals };
+  }
   if (from === "blocked") {
     need(job.resumeState !== null, `job ${job.id} is blocked with no resume state`);
     need(to === job.resumeState, `a blocked job resumes to ${job.resumeState}, not ${to}`);
@@ -77,11 +95,13 @@ export function transition(job: Job, to: State, facts: Facts): Job {
     }
     case "design_review>design":
     case "plan_review>design":
+    case "queued>design":
       return { ...next, approvals: { design: null, plan: null } };
     case "plan>plan_review":
       need(facts.planValid, "plan.md is missing or invalid");
       break;
     case "plan_review>plan":
+    case "queued>plan":
       return { ...next, approvals: { ...job.approvals, plan: null } };
     case "plan_review>queued":
       approvalsHold(job, facts);
@@ -104,6 +124,9 @@ export function transition(job: Job, to: State, facts: Facts): Job {
       need(facts.prsOpen, "the PRs are not all open with a verified stack order");
       break;
     case "pr_review>done":
+    case "building>done":
+    case "reviewing>done":
+    case "publishing>done":
       need(facts.allPrsMerged, "not every PR is merged");
       break;
   }

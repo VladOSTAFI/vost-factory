@@ -3,6 +3,8 @@ import { run } from "./exec.js";
 import type { Job } from "./job/schema.js";
 import { updateJob } from "./job/store.js";
 import { transition } from "./job/transitions.js";
+import { blockJob } from "./job/blocking.js";
+import { dirtyOpenSlices, needsBaseRebase, rebaseOpenOntoBase } from "./feedback.js";
 import type { Project } from "./paths.js";
 import { ghBinary, type StackOpts } from "./stack.js";
 import { removeWorktrees, worktreePath } from "./worktrees.js";
@@ -41,14 +43,23 @@ async function prState(project: Project, branch: string, opts: StackOpts): Promi
 
 /**
  * Reads the state of the PRs of a job from GitHub. A merged PR marks its slice `merged`; when every slice is
- * merged a job in pr_review becomes `done` and its clean worktrees are removed (a dirty one is kept and listed).
+ * merged the job becomes `done` (from any active state) and its clean worktrees are removed (a dirty one is kept
+ * and listed). A building job whose lower PR was merged has its open slices rebased onto the base.
  * A PR closed without merging is reported and changes nothing. When GitHub cannot be reached the last known
  * state is returned with a warning: this never throws because of the network.
  */
-export async function refreshJob(project: Project, job: Job, opts: StackOpts = {}): Promise<RefreshResult> {
+export type RefreshOpts = StackOpts & {
+  /**
+   * May the open slices be rebased onto the base after a lower PR was merged? Only `vost next` says yes, and only
+   * for a job with no action of the runner in flight, so nothing moves under a working agent.
+   */
+  rebaseOntoBase?: boolean;
+};
+
+export async function refreshJob(project: Project, job: Job, opts: RefreshOpts = {}): Promise<RefreshResult> {
   const result: RefreshResult = { job, warnings: [], closed: [], merged: [], removed: [], kept: [] };
   const watched = job.slices.filter((s) => s.pr !== null && s.state !== "merged");
-  if (!ACTIVE.includes(job.state) || watched.length === 0) return result;
+  if (!ACTIVE.includes(job.state)) return result;
 
   for (const s of watched) {
     let pr: PrState | null;
@@ -70,18 +81,29 @@ export async function refreshJob(project: Project, job: Job, opts: StackOpts = {
   if (result.merged.length > 0) {
     current = await updateJob(project, job.id, (j) => ({ ...j, slices: j.slices.map((s) => (result.merged.includes(s.n) ? { ...s, state: "merged" as const } : s)) }));
   }
-  if (current.state === "pr_review" && current.slices.length > 0 && current.slices.every((s) => s.state === "merged")) {
+  if (current.slices.length > 0 && current.slices.every((s) => s.state === "merged")) {
+    // every PR merged, whatever the job was doing: it is done
     current = await updateJob(project, job.id, (j) => transition(j, "done", { allPrsMerged: true }));
     const { removed, kept } = await removeWorktrees(project, current);
     result.removed = removed;
     result.kept = kept;
+  } else if (opts.rebaseOntoBase && current.state === "building" && (await needsBaseRebase(project, current))) {
+    // a lower PR was merged while the job builds: the open slices move onto the base before anything else runs.
+    // Checked on every refresh until it is done; a dirty worktree (an agent mid-edit) only postpones it.
+    const dirty = await dirtyOpenSlices(project, current);
+    if (dirty.length > 0) {
+      result.warnings.push(`job ${job.id}: a lower PR was merged; slice(s) ${dirty.join(", ")} have uncommitted changes, so moving the open slices onto ${current.base} waits for the next refresh`);
+    } else {
+      try {
+        current = await rebaseOpenOntoBase(project, current, "build");
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e);
+        current = await blockJob(project, current, `A lower slice's PR was merged into ${current.base} while the job was building, and moving the open slices onto ${current.base} failed: ${why}`, "Rebase the branches as the message says (or decide how they should fit together), then answer with /vost:answer to continue.");
+      }
+    }
   }
   result.job = current;
   return result;
-}
-
-export async function refresh(project: Project, job: Job, opts: StackOpts = {}): Promise<Job> {
-  return (await refreshJob(project, job, opts)).job;
 }
 
 /** Worktrees of a finished job that still exist (they had uncommitted changes, so completion kept them). */
@@ -91,7 +113,7 @@ export function leftoverWorktrees(project: Project, job: Job): string[] {
 }
 
 /** Refreshes every job; GitHub problems become warnings through `warn`, never failures. */
-export async function refreshJobs(project: Project, jobs: Job[], warn: (message: string) => void, opts: StackOpts = {}): Promise<Job[]> {
+export async function refreshJobs(project: Project, jobs: Job[], warn: (message: string) => void, opts: StackOpts = {}, mayRebase: (job: Job) => boolean = () => false): Promise<Job[]> {
   const out: Job[] = [];
   let unreachable = false;
   for (const job of jobs) {
@@ -99,7 +121,15 @@ export async function refreshJobs(project: Project, jobs: Job[], warn: (message:
       out.push(job);
       continue;
     }
-    const r = await refreshJob(project, job, opts);
+    let r: RefreshResult;
+    try {
+      r = await refreshJob(project, job, { ...opts, rebaseOntoBase: mayRebase(job) });
+    } catch (e) {
+      // a problem with one job (its files, a rebase) never stops the others
+      warn(`job ${job.id}: ${e instanceof Error ? e.message : String(e)}`);
+      out.push(job);
+      continue;
+    }
     // one message is enough when GitHub cannot be reached
     for (const w of r.warnings) {
       if (w.startsWith("cannot reach GitHub")) unreachable = true;

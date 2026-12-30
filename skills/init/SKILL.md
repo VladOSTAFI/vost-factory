@@ -3,7 +3,7 @@ name: init
 description: Set up vost in the current project. Detects the project's check commands, asks you to confirm them, and creates .vost/config.json.
 disable-model-invocation: true
 argument-hint: ""
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" *)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" init *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" doctor *)
 ---
 
 You are setting up the vost factory in the current project.

@@ -21,15 +21,22 @@ export const reviseCommand: Command = {
     }
     const project = await findProject(ctx.cwd);
     const found = await resolveJob(project, ref);
-    const natural = found.state === "design_review" ? "design" : found.state === "plan_review" ? "plan" : null;
+    // a queued job, or one blocked because a document changed after approval, can also be sent back (nothing is built yet)
+    const recoverable = found.state === "queued" || (found.state === "blocked" && (found.approvalBlocked || found.resumeState === "queued"));
+    const natural = found.state === "design_review" ? "design" : found.state === "plan_review" || recoverable ? "plan" : null;
     if (!natural) throw refused(`nothing to revise: job ${found.id} is in state ${found.state}`);
+    if (recoverable && found.slices.some((s) => s.parentCommit !== null)) {
+      throw refused(
+        `job ${found.id} already built slices from the approved plan, so it cannot go back to ${target ?? natural} (a new plan would replace them). Restore the document and answer with /vost:answer, approve the change with /vost:approve, or cancel the job and start a new one.`,
+      );
+    }
     const to = target ?? natural;
     if (to === "plan" && natural === "design") throw refused("a design under review can only go back to design");
     const text = await readText(ctx, "the change request", file);
 
     const job = await updateJob(project, found.id, (j) => {
       if (j.state !== found.state) throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
-      return transition(j, to, {});
+      return transition(j, to, { nothingBuilt: j.slices.every((s) => s.parentCommit === null) });
     });
     const at = new Date().toISOString();
     await appendFile(join(jobDir(project, job.id), "revisions.md"), `## ${at} (${found.state} -> ${to})\n\n${text}\n\n`);

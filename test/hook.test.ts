@@ -77,8 +77,11 @@ describe("decide", () => {
       "echo 'git push'",
       "git status",
       "gh pr view 3",
-      "gh pr create --draft",
       "gh stack view --json",
+      "gh api repos/o/r/pulls",
+      "gh api -X GET repos/o/r/pulls",
+      "gh api --method=get repos/o/r",
+      "gh api graphql -f query='query { viewer { login } }'",
       "git log --grep=push",
       "vost status",
       "# git push",
@@ -88,8 +91,27 @@ describe("decide", () => {
     }
   });
 
+  it("I6: denies gh pr create|edit and writing gh api calls for agents and the lock holder", () => {
+    for (const c of [
+      "gh pr create --draft",
+      "gh pr edit 3 --title x",
+      "gh api -X POST repos/o/r/pulls",
+      "gh api --method PATCH repos/o/r/pulls/3",
+      "gh api -XDELETE repos/o/r/git/refs/heads/x",
+      "gh api --method=put repos/o/r/pulls/3/merge",
+      "gh api repos/o/r/issues/1/comments -f body=hi",
+      "gh api repos/o/r/pulls --input body.json",
+      "gh api graphql -f query='mutation { markPullRequestReadyForReview(input:{}) { clientMutationId } }'",
+    ]) {
+      expect(decide(bash(c, agent), null), c).toMatchObject({ deny: true });
+      expect(decide(bash(c), lock), c).toMatchObject({ deny: true });
+      expect(decide(bash(c), null), c).toEqual({ deny: false });
+    }
+  });
+
   it("ignores non-Bash tools and inputs without a command", () => {
     expect(decide({ tool_name: "Write", tool_input: { command: "git push" }, ...agent }, null)).toEqual({ deny: false });
+    expect(decide({ tool_name: "Read", tool_input: { file_path: "/p/.vost/jobs/001-x/job.json" }, ...agent }, null)).toEqual({ deny: false });
     expect(decide({ tool_name: "Bash" }, null)).toEqual({ deny: false });
     expect(decide({ tool_name: "Bash", tool_input: { command: 5 } }, null)).toEqual({ deny: false });
   });
@@ -156,5 +178,66 @@ describe("heredocs", () => {
     expect(decide(bash("cat <<T\nx $(vost approve 1)\nT", agent), null)).toMatchObject({ deny: true });
     expect(decide(bash("cat <<'T'\nx $(vost approve 1)\nT", agent), null)).toEqual({ deny: false });
     expect(decide(bash("cat <<-T\n\tbody\n\tT\nvost approve 1", agent), null)).toMatchObject({ deny: true });
+  });
+});
+
+describe("I6: file tools under .vost/", () => {
+  const V = "/w/app/.vost";
+  const write = (file: string, extra: Partial<HookInput> = {}, tool = "Write"): HookInput => ({ session_id: "S1", tool_name: tool, tool_input: tool === "NotebookEdit" ? { notebook_path: file } : { file_path: file }, cwd: "/w/app", ...extra });
+
+  it("denies every session writing the CLI's state files", () => {
+    for (const f of [`${V}/jobs/001-x/job.json`, `${V}/config.json`, `${V}/baseline.json`, `${V}/runner.lock`, `${V}/jobs/001-x/pending-protected.json`, `${V}/jobs/001-x/events.jsonl`, `${V}/jobs/001-x/action-failure.json`, ".vost/config.json"]) {
+      for (const tool of ["Write", "Edit", "MultiEdit", "NotebookEdit"]) {
+        expect(decide(write(f, {}, tool), null, V), `${tool} ${f}`).toMatchObject({ deny: true });
+        expect(decide(write(f, agent, tool), null, V), `${tool} ${f}`).toMatchObject({ deny: true });
+      }
+    }
+  });
+
+  it("lets the main session write the documents and tmp files the skills name", () => {
+    for (const f of [`${V}/jobs/001-x/design.md`, `${V}/jobs/001-x/plan.md`, `${V}/tmp/answer-001-x.md`, "/w/app/src/index.ts"]) {
+      expect(decide(write(f), null, V), f).toEqual({ deny: false });
+    }
+  });
+
+  it("factory agents write only the ledger, their slice folder, review and feedback results and tmp", () => {
+    for (const f of [
+      `${V}/jobs/001-x/ledger.md`,
+      `${V}/jobs/001-x/slices/2/result.json`,
+      `${V}/jobs/001-x/slices/2/task-1-report.md`,
+      `${V}/jobs/001-x/slices/2/sdd/brief-1.md`,
+      `${V}/jobs/001-x/reviews/round-1/reviewer-code.json`,
+      `${V}/jobs/001-x/reviews/feedback-2/round-1/reviewer-security.md`,
+      `${V}/jobs/001-x/feedback-1.json`,
+      `${V}/jobs/001-x/feedback-1.report.md`,
+      `${V}/tmp/x.md`,
+      "/w/.worktrees-app/feature/a/src/x.ts",
+    ]) {
+      expect(decide(write(f, agent), null, V), f).toEqual({ deny: false });
+    }
+    for (const f of [
+      `${V}/jobs/001-x/design.md`,
+      `${V}/jobs/001-x/plan.md`,
+      `${V}/jobs/001-x/blocked.md`,
+      `${V}/jobs/001-x/slices/2/finish-failures`,
+      `${V}/jobs/001-x/slices/2/gate-1.json`,
+      `${V}/jobs/001-x/reviews/round-1/fix-1.md`,
+      `${V}/jobs/001-x/reviews/round-1/reviewer-code.retry`,
+    ]) {
+      expect(decide(write(f, agent), null, V), f).toMatchObject({ deny: true });
+    }
+  });
+
+  it("follow-up 5: with a known project, a .vost folder elsewhere is not treated as the project's", () => {
+    expect(decide(write("/other/repo/.vost/jobs/001-x/job.json", agent), null, V)).toEqual({ deny: false });
+    expect(decide(write("/other/repo/.vost/jobs/001-x/job.json", agent), null, null)).toMatchObject({ deny: true });
+  });
+
+  it("the hook entrypoint finds the project's .vost from cwd", async () => {
+    const repo = makeRepo();
+    const out: string[] = [];
+    const input = { session_id: "S", tool_name: "Edit", tool_input: { file_path: join(repo, ".vost", "jobs", "001-x", "job.json") }, cwd: repo };
+    expect(await main(["hook", "pre-tool-use"], { cwd: repo, out: (s) => out.push(s), err: () => {}, stdin: async () => JSON.stringify(input) })).toBe(0);
+    expect(JSON.parse(out.join("")).hookSpecificOutput.permissionDecision).toBe("deny");
   });
 });

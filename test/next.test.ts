@@ -60,7 +60,7 @@ describe("nextActions", () => {
   });
 
   it("a passed slice is followed by prepare for the next one", () => {
-    const passed = slice(1, { state: "passed", parentCommit: "p", headCommit: "h" });
+    const passed = slice(1, { state: "passed", parentCommit: "p", headCommit: "h", gate: { verdict: "pass", commit: "h", parent: "p", configSha256: "c" } });
     const a = nextActions([job(1, "building", [passed, slice(2)])], cfg(), [], env);
     expect(a).toEqual([{ key: "prepare:001-job:2", jobId: "001-job", kind: "cli", args: ["prepare", "001-job", "2"] }]);
   });
@@ -106,9 +106,35 @@ describe("nextActions", () => {
     expect(a[0]).toMatchObject({ args: ["slice-done", "001-job", "1"] });
   });
 
-  it("a building job whose slices all passed waits", () => {
+  it("a passed slice without a gate result goes through the gate again (it does not wait forever)", () => {
     const passed = [slice(1, { state: "passed" }), slice(2, { state: "passed" })];
-    expect(nextActions([job(1, "building", passed)], cfg(), [], env)[0]).toMatchObject({ kind: "waiting" });
+    expect(nextActions([job(1, "building", passed)], cfg(), [], env)[0]).toMatchObject({ kind: "cli", args: ["gate", "001-job", "1"] });
+  });
+
+  it("C2: a gate PASS recorded under another config is not valid: the slice is gated again instead of review-start being refused forever", () => {
+    const g = (c: string, commit = "h", parent = "p") => ({ verdict: "pass" as const, commit, parent, configSha256: c });
+    const s1 = slice(1, { state: "passed", parentCommit: "p", headCommit: "h", gate: g("new") });
+    const s2 = slice(2, { state: "passed", parentCommit: "h", headCommit: "h2", gate: g("old", "h2", "h") });
+    const withSha = { ...env, configSha256: "new" };
+    expect(nextActions([job(1, "building", [s1, s2])], cfg(), [], withSha)[0]).toMatchObject({ kind: "cli", args: ["gate", "001-job", "2"] });
+    const both = [s1, { ...s2, gate: g("new", "h2", "h") }];
+    expect(nextActions([job(1, "building", both)], cfg(), [], withSha)[0]).toMatchObject({ kind: "cli", args: ["review-start", "001-job"] });
+  });
+
+  it("I4: a reviewing job whose slices are all merged gets no reviewer and breaks no other job", () => {
+    const merged = [slice(1, { state: "merged" }), slice(2, { state: "merged" })];
+    const a = nextActions([job(1, "reviewing", merged), job(2, "queued")], cfg(), [], env);
+    expect(a.find((x) => x.jobId === "001-job")).toMatchObject({ kind: "waiting" });
+    expect(a.find((x) => x.jobId === "002-job")).toMatchObject({ kind: "cli", args: ["start", "002-job"] });
+  });
+
+  it("I4: an error while working out one job's step becomes a waiting action; the other jobs still get theirs", () => {
+    const broken = job(1, "building", [slice(1, { state: "building", parentCommit: "p" })]);
+    // a slice whose worktree path cannot be built makes the prompt builder throw
+    (broken.slices[0] as { worktree: unknown }).worktree = null;
+    const a = nextActions([broken, job(2, "queued")], cfg(), [], env);
+    expect(a.find((x) => x.jobId === "001-job")).toMatchObject({ kind: "waiting" });
+    expect(a.find((x) => x.jobId === "002-job")).toMatchObject({ kind: "cli" });
   });
 });
 

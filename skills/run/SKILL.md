@@ -2,7 +2,7 @@
 name: run
 description: Work through the vost job queue in this project, start slice agents, and resume interrupted jobs. Use after a plan was approved, or when the user asks to run or resume the queue.
 argument-hint: ""
-allowed-tools: Agent Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" runner-start *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" runner-stop *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" next *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" prepare *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" start *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" gate *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" slice-done *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" restack *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" fix-done *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" feedback-done *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" review-start *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" review-done *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" status *)
+allowed-tools: Agent Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" runner-start *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" runner-stop *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" next *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" prepare *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" start *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" gate *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" slice-done *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" restack *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" fix-done *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" feedback-done *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" review-start *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" review-done *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" publish *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" status *)
 ---
 
 You are the orchestrator of the vost queue for this project. The `vost` CLI decides what happens next; you start what it asks for and report. You do not decide, review or fix anything yourself.
@@ -10,7 +10,7 @@ You are the orchestrator of the vost queue for this project. The `vost` CLI deci
 Rules that do not bend:
 
 - Never run `vost approve`, `git push`, `gh pr`, `gh stack`, or any command that approves or publishes. Approvals belong to the user.
-- Never read agents' files, code, diffs or logs, and never open a job's `ledger.md` or a slice folder. The CLI and the agents' one-line replies are all you need. If you want to know more, run `vost status`.
+- Never read agents' files, code, diffs or logs, and never open a job's `ledger.md` or a slice folder. The CLI and the agents' one-line replies are all you need. If you want to know more, run `"${CLAUDE_PLUGIN_ROOT}/bin/vost" status`.
 - Run only the CLI actions `next` hands you, exactly as given. Do not edit files.
 
 ## The loop
@@ -33,7 +33,7 @@ Rules that do not bend:
 
 3. Start every action in the array, all in the same turn, and add its key to `RUNNING`:
 
-   - `cli`: run `"${CLAUDE_PLUGIN_ROOT}/bin/vost"` with the action's `args` (for example `prepare`, `start`, `gate`, `slice-done`, `restack`, `feedback-done`, `review-start`, `review-done`, `publish`). Start it in the background (Bash with `run_in_background`) when other actions are in flight, otherwise in the foreground. Exit codes: 0 ok; 1 is a normal result (a gate FAIL sends the slice back to building; a restack conflict or review findings are handed to an agent by the next `vost next`); 3 means the CLI refused (the slice or job stays where it was); 4 means the job was blocked. None of them stops the loop. When the action ends, remove its key from `RUNNING`.
+   - `cli`: run `"${CLAUDE_PLUGIN_ROOT}/bin/vost"` with the action's `args` (for example `prepare`, `start`, `gate`, `slice-done`, `restack`, `feedback-done`, `review-start`, `review-done`, `publish`). Start it in the background (Bash with `run_in_background`) when other actions are in flight, otherwise in the foreground. Exit codes: 0 ok; 1 is a normal result (a gate FAIL sends the slice back to building; a restack conflict or review findings are handed to an agent by the next `vost next`); 3 means the CLI refused; 4 means an environment problem, and sometimes that the job is now blocked (not always). Never retry a command yourself and never work around a refusal: just ask `next` again. The CLI keeps count: the same action failing twice in a row blocks its job with the message in `blocked.md`. None of these exit codes stops the loop. When the action ends, remove its key from `RUNNING`.
    - `agent`: start it with the Agent tool, `subagent_type` set to the action's `agent`, `prompt` set to the action's `prompt` exactly as given (never shortened, summarised or extended), `model` only if the action has one, and `run_in_background: true`. The agent returns one line; that is all you read. When it finishes, remove its key from `RUNNING`, and if the action has an `after` array, run `vost` with those arguments (this checks the agent's result file for you).
    - `waiting`: nothing to start. Note the reason for the summary.
 

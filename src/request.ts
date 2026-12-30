@@ -7,7 +7,7 @@ export type Input =
   | { type: "linear"; url: string; ticket: string }
   | { type: "text" };
 
-const LINEAR_URL = /^https:\/\/linear\.app\/[^/\s]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/[^\s]*)?$/;
+const LINEAR_URL = /^https:\/\/linear\.app\/[^/\s]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#][^\s]*)?$/;
 
 /**
  * Decides what the user handed over. A single line naming an existing regular file is a

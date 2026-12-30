@@ -12,8 +12,8 @@ export type ReviewDone = { outcome: ReviewOutcome; job: Job };
 
 /**
  * Evaluates the reviewers' result files of the current round. All PASS: reviewing -> publishing. Findings:
- * reviewing -> building with the slices to fix recorded in `pendingFixes`; past `maxRounds` the job is blocked
- * instead and the findings are listed in blocked.md.
+ * reviewing -> building with the slices to fix recorded in `pendingFixes`; past `maxRounds` (plus the rounds granted
+ * by answers) the job is blocked instead and the findings are listed in blocked.md.
  */
 export async function finishReview(project: Project, found: Job): Promise<ReviewDone> {
   const job = await resolveJob(project, found.id);
@@ -28,13 +28,15 @@ export async function finishReview(project: Project, found: Job): Promise<Review
   }
   if (outcome.status === "changes") {
     await ledgerMinor(project, job, outcome.minor);
-    if (round >= config.maxRounds) {
+    if (round >= config.maxRounds + job.extraReviewRounds) {
       const list = outcome.blocking.map(describeFinding).join("\n");
+      // answering grants exactly one more round: the same results are evaluated again and go to the fix loop
       const after = await blockJob(
         project,
         job,
-        `The final review still has findings after round ${round} (maxRounds is ${config.maxRounds}):\n\n${list}`,
-        "Answer with /vost:answer to say what to do about these findings, or cancel or revise the job.",
+        `The final review still has findings after round ${round} (maxRounds is ${config.maxRounds}${job.extraReviewRounds ? `, plus ${job.extraReviewRounds} granted` : ""}):\n\n${list}`,
+        "Answering with /vost:answer grants exactly one more round: these findings go to the fix agents together with your answer (say which to fix and how, or which to leave), then the reviewers run again. Or cancel the job.",
+        { extraReviewRounds: job.extraReviewRounds + 1 },
       );
       return { outcome, job: after };
     }

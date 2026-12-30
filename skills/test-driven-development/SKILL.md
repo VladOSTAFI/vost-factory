@@ -1,6 +1,6 @@
 ---
 name: test-driven-development
-description: Use when implementing any feature or bugfix, before writing implementation code
+description: "Use inside a vost job, when a factory agent implements or fixes a task of a slice: test first, then the code."
 ---
 
 # Test-Driven Development (TDD)

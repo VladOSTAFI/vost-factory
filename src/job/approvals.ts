@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { refused } from "../errors.js";
+import { blocked, refused } from "../errors.js";
 import { pendingProtectedFile, type ProtectedChange } from "../gate.js";
 import { parsePlan } from "../plan/parse.js";
 import type { Project } from "../paths.js";
+import { blockJob } from "./blocking.js";
 import type { Job } from "./schema.js";
-import { jobDir, resolveJob, updateJob } from "./store.js";
+import { jobDir, updateJob } from "./store.js";
 import { transition, type Facts } from "./transitions.js";
 
 export type Doc = "design" | "plan";
@@ -40,13 +42,7 @@ export async function approvalsValid(job: Job, project: Project): Promise<{ desi
   return { design, plan };
 }
 
-export type Approved = { job: Job; doc: Doc | "protected"; sha256: string; paths?: string[] };
-
-/** Approves whichever document is waiting, at the content it has right now. */
-export async function approveDetailed(project: Project, ref: string): Promise<Approved> {
-  const found = await resolveJob(project, ref);
-  return approveJob(project, found);
-}
+export type Approved = { job: Job; doc: Doc | "protected"; sha256: string; paths?: string[]; more?: string };
 
 /** A job blocked by a protected change: allow exactly those files at exactly those contents. */
 async function approveProtected(project: Project, found: Job): Promise<Approved> {
@@ -57,13 +53,51 @@ async function approveProtected(project: Project, found: Job): Promise<Approved>
   const job = await updateJob(project, found.id, (j) => {
     if (j.state !== "blocked" || j.resumeState === null) throw refused(`job ${j.id} is no longer blocked`);
     const kept = j.allowedProtected.filter((a) => !changes.some((c) => c.path === a.path));
-    return transition({ ...j, allowedProtected: [...kept, ...changes] }, j.resumeState, {});
+    return { ...transition({ ...j, allowedProtected: [...kept, ...changes] }, j.resumeState, {}), approvalBlocked: false };
   });
   await rm(file, { force: true });
   return { job, doc: "protected", sha256: "", paths: changes.map((c) => c.path) };
 }
 
+/** True when a queued job, or a job blocked because a document changed, waits for a new approval. */
+export async function needsReapproval(project: Project, job: Job): Promise<boolean> {
+  if (job.state !== "queued" && !(job.state === "blocked" && job.approvalBlocked)) return false;
+  if (job.state === "blocked") return true;
+  const v = await approvalsValid(job, project);
+  return !(v.design && v.plan);
+}
+
+/**
+ * A queued job, or one blocked because design.md or plan.md changed after approval: approves the first document
+ * whose approval no longer holds, at its current content (a new design approval also voids the plan's, so a
+ * second /vost:approve approves the plan). When both hold again a blocked job resumes where it stopped.
+ */
+async function reapprove(project: Project, found: Job): Promise<Approved> {
+  const facts = await documentFacts(project, found);
+  const valid = await approvalsValid(found, project);
+  const doc: Doc | null = !valid.design ? "design" : !valid.plan ? "plan" : null;
+  if (doc === null && found.state === "queued") throw refused(`nothing is waiting for approval: both approvals of job ${found.id} match its documents`);
+  const sha256 = doc === null ? (found.approvals.plan?.sha256 ?? "") : doc === "design" ? facts.designSha : facts.planSha;
+  if (doc !== null && !sha256) throw refused(`${doc}.md does not exist, nothing to approve`);
+  if (doc === "plan" && !facts.planValid) throw refused("plan.md is invalid; send it back with /vost:revise instead");
+  const at = new Date().toISOString();
+  const job = await updateJob(project, found.id, (j) => {
+    if (j.state !== found.state) throw refused(`job ${j.id} changed to ${j.state} meanwhile; nothing was approved`);
+    let approvals = j.approvals;
+    if (doc === "design") approvals = { design: { sha256: sha256!, at }, plan: null };
+    if (doc === "plan") approvals = { ...approvals, plan: { sha256: sha256!, at } };
+    const holds = approvals.design?.sha256 === facts.designSha && approvals.plan?.sha256 === facts.planSha;
+    const approved: Job = { ...j, approvals };
+    if (holds && j.state === "blocked" && j.resumeState !== null) return { ...transition(approved, j.resumeState, {}), approvalBlocked: false };
+    return approved;
+  });
+  const more = job.approvals.plan === null ? `The plan was approved against the old design, so plan.md needs a new approval too: run /vost:approve ${job.id} again.` : undefined;
+  return { job, doc: doc ?? "plan", sha256: sha256 ?? "", ...(more ? { more } : {}) };
+}
+
 export async function approveJob(project: Project, found: Job): Promise<Approved> {
+  if (found.state === "blocked" && existsSync(pendingProtectedFile(project, found.id))) return approveProtected(project, found);
+  if (await needsReapproval(project, found)) return reapprove(project, found);
   if (found.state === "blocked") return approveProtected(project, found);
   const doc: Doc | null = found.state === "design_review" ? "design" : found.state === "plan_review" ? "plan" : null;
   if (!doc) {
@@ -82,6 +116,22 @@ export async function approveJob(project: Project, found: Job): Promise<Approved
   return { job, doc, sha256 };
 }
 
-export async function approve(project: Project, ref: string): Promise<Job> {
-  return (await approveDetailed(project, ref)).job;
+/**
+ * SPEC section 18: a command that builds (prepare, slice-done, gate, fix-done, start) runs only in its state and
+ * only while both approvals match the documents on disk. A document changed after approval blocks the job
+ * (`approvalBlocked`); /vost:approve approves the changed document again, /vost:revise sends it back.
+ */
+export async function requireApproved(project: Project, job: Job, states: readonly Job["state"][], what: string): Promise<void> {
+  if (!states.includes(job.state)) throw refused(`${what} refused: job ${job.id} is in state ${job.state}, not ${states.join(" or ")}`);
+  const valid = await approvalsValid(job, project);
+  if (valid.design && valid.plan) return;
+  const which = !valid.design ? "design.md" : "plan.md";
+  await blockJob(
+    project,
+    job,
+    `design.md/plan.md changed after approval: ${which} of job ${job.id} no longer matches the approved version, so nothing more is built.`,
+    `Run /vost:approve ${job.id} to approve the changed document again (a changed design.md also needs the plan approved again), or /vost:revise ${job.id} to send it back for changes.`,
+    { approvalBlocked: true },
+  );
+  throw blocked(`design.md/plan.md changed after approval; job ${job.id} is blocked until /vost:approve`);
 }

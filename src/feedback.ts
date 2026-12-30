@@ -13,7 +13,7 @@ import type { Project } from "./paths.js";
 import { refreshJob, type RefreshResult } from "./refresh.js";
 import { describeFinding, openSlices, readReview, reviewsDir, writeFixBriefs } from "./reviews.js";
 import { StackError, syncStack, type StackOpts } from "./stack.js";
-import { ensureWorktree } from "./worktrees.js";
+import { ensureWorktree, worktreePath } from "./worktrees.js";
 
 export const feedbackFile = (project: Project, job: Job, k: number, ext: "md" | "json" | "feedback.md" = "md") => join(jobDir(project, job.id), `feedback-${k}.${ext}`);
 
@@ -23,7 +23,8 @@ export const feedbackFile = (project: Project, job: Job, k: number, ext: "md" | 
  * of the one below. On a conflict every branch goes back to where it was and the user is told. Then the heads
  * and parents of the open slices are recorded and the ones that moved are marked stale (gated again).
  */
-export async function rebaseOpenOntoBase(project: Project, job: Job): Promise<Job> {
+export async function rebaseOpenOntoBase(project: Project, job: Job, context: "feedback" | "build" = "feedback"): Promise<Job> {
+  const retry = context === "feedback" ? "then send the feedback again" : "then answer with /vost:answer to continue";
   const open = openSlices(job);
   const lowest = open[0];
   if (!lowest) return job;
@@ -40,7 +41,7 @@ export async function rebaseOpenOntoBase(project: Project, job: Job): Promise<Jo
     if (underLowest) {
       const dirty = [];
       for (const s of open) if (await gitOut(dirs.get(s.n)!, ["status", "--porcelain"])) dirty.push(s.n);
-      if (dirty.length > 0) throw refused(`slice(s) ${dirty.join(", ")} have uncommitted changes; commit or discard them before sending feedback`);
+      if (dirty.length > 0) throw refused(`slice(s) ${dirty.join(", ")} have uncommitted changes; commit or discard them${context === "feedback" ? " before sending feedback" : " so the open slices can move onto the base"}`);
       const tips = new Map<number, string>();
       for (const s of open) tips.set(s.n, await head(s.n));
       let newBase = base;
@@ -52,7 +53,7 @@ export async function rebaseOpenOntoBase(project: Project, job: Job): Promise<Jo
           await git(project, ["rebase", "--abort"], dirs.get(s.n)!);
           for (const n of done) await git(project, ["reset", "--hard", tips.get(n)!], dirs.get(n)!);
           throw blocked(
-            `squash-merged slice ${mergedBelow.n} conflicts with slice ${s.n} (${s.branch}) when rebasing onto ${job.base}; every branch is back where it was. Rebase ${s.branch} onto ${job.base} by hand (git rebase --onto ${job.base} ${oldTip.slice(0, 10)}), then send the feedback again.`,
+            `squash-merged slice ${mergedBelow.n} conflicts with slice ${s.n} (${s.branch}) when rebasing onto ${job.base}; every branch is back where it was. Rebase ${s.branch} onto ${job.base} by hand (git rebase --onto ${job.base} ${oldTip.slice(0, 10)}), ${retry}.`,
           );
         }
         done.push(s.n);
@@ -79,6 +80,30 @@ export async function rebaseOpenOntoBase(project: Project, job: Job): Promise<Jo
       return moved ? { ...s, headCommit: heads.get(s.n)!, parentCommit: parents.get(s.n)!, attempt: 0, state: "stale" as const } : s;
     }),
   }));
+}
+
+/**
+ * True while a building job still has to move its open slices onto the base: a merged slice below the lowest open
+ * one whose head is still under the lowest open slice's tip (local git only, no fetch). False once rebased.
+ */
+export async function needsBaseRebase(project: Project, job: Job): Promise<boolean> {
+  const lowest = openSlices(job)[0];
+  if (!lowest) return false;
+  const mergedBelow = job.slices.filter((s) => s.state === "merged" && s.n < lowest.n && s.headCommit !== null).sort((a, b) => b.n - a.n)[0];
+  if (!mergedBelow) return false;
+  const tip = await gitOut(project.root, ["rev-parse", "--verify", "--quiet", `refs/heads/${lowest.branch}`]);
+  if (!tip) return false;
+  return (await git(project, ["merge-base", "--is-ancestor", mergedBelow.headCommit!, tip])).code === 0;
+}
+
+/** The open slices whose worktree has uncommitted changes. */
+export async function dirtyOpenSlices(project: Project, job: Job): Promise<number[]> {
+  const out: number[] = [];
+  for (const s of openSlices(job)) {
+    const dir = worktreePath(project, s);
+    if (existsSync(dir) && (await gitOut(dir, ["status", "--porcelain"]))) out.push(s.n);
+  }
+  return out;
 }
 
 export type FeedbackResult = { job: Job; k: number; refresh: RefreshResult; routedTo: number | null };
@@ -123,7 +148,7 @@ export async function startFeedback(project: Project, found: Job, text: string, 
 
   const after = await updateJob(project, job.id, (j) => {
     if (j.state !== "pr_review") throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
-    return { ...transition(j, "building", {}), round: 0, feedbackCycle: k, pendingFeedback: true, pendingFixes: [], slices: j.slices.map((s) => (s.state === "merged" ? s : { ...s, attempt: 0 })) };
+    return { ...transition(j, "building", {}), round: 0, extraReviewRounds: 0, feedbackCycle: k, pendingFeedback: true, pendingFixes: [], slices: j.slices.map((s) => (s.state === "merged" ? s : { ...s, attempt: 0 })) };
   });
   await appendFile(join(jobDir(project, job.id), "ledger.md"), `\n## Feedback ${k}\n\nThe user sent feedback after the PRs were opened: ${join(jobDir(project, job.id), `feedback-${k}.md`)}\n`);
   return { job: after, k, refresh: refreshed, routedTo };

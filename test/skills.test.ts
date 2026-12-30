@@ -85,6 +85,35 @@ describe("skills", () => {
     expect(t).toContain("${CLAUDE_SESSION_ID}");
   });
 
+  it("I5: every CLI verb vost next can hand out (args and after) is in the run skill's allowed-tools", () => {
+    const t = skills.find((s) => s.n === "run")!.text;
+    const allowed = /^allowed-tools: (.*)$/m.exec(t)![1]!;
+    const src = readFileSync(join(dir, "..", "src", "next.ts"), "utf8");
+    const verbs = new Set([...src.matchAll(/\b(?:args|after): \["([a-z-]+)"/g)].map((m) => m[1]!));
+    expect(verbs.size).toBeGreaterThan(5);
+    for (const v of ["start", "prepare", "gate", "slice-done", "restack", "fix-done", "feedback-done", "review-start", "review-done", "publish"]) expect(verbs.has(v), v).toBe(true);
+    for (const v of verbs) expect(allowed, v).toContain(`Bash("\${CLAUDE_PLUGIN_ROOT}/bin/vost" ${v} *)`);
+  });
+
+  it("M5: skills run the CLI through the plugin's bin/vost, never a bare `vost <verb>` command", () => {
+    for (const { n, text } of skills) {
+      expect(text, n).not.toMatch(/(?<!not |never )run `vost [a-z]/i);
+    }
+  });
+
+  it("M6: init may run only vost init and vost doctor", () => {
+    const allowed = /^allowed-tools: (.*)$/m.exec(skills.find((s) => s.n === "init")!.text)![1]!;
+    expect(allowed).toBe('Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" init *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" doctor *)');
+  });
+
+  it("M8: every ported skill's description limits it to vost jobs", () => {
+    for (const n of ["brainstorming", "writing-plans", "subagent-driven-development", "test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]) {
+      const d = /^description: (.*)$/m.exec(skills.find((s) => s.n === n)!.text)![1]!;
+      expect(d, n).toMatch(/^"?Use inside a vost job/);
+      expect(d, n).not.toMatch(/MUST/);
+    }
+  });
+
   it("approve continues into run when the plan was approved", () => {
     expect(skills.find((s) => s.n === "approve")!.text).toContain("vost:run");
   });
