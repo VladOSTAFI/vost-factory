@@ -22000,6 +22000,36 @@ import { join as join6 } from "node:path";
 import { randomBytes } from "node:crypto";
 import { mkdir as mkdir2, open as open2, readFile as readFile5, rename, stat, unlink, link } from "node:fs/promises";
 import { dirname as dirname2, join as join5 } from "node:path";
+
+// src/procs.ts
+import { basename as basename2 } from "node:path";
+async function ps(field, pid) {
+  const r = await run("ps", ["-o", field, "-p", String(pid)], { cwd: process.cwd(), timeoutMs: 5e3 });
+  const text = r.stdout.trim();
+  return r.code === 0 && text !== "" ? text : null;
+}
+var realProcesses = {
+  async startTime(pid) {
+    return ps("lstart=", pid);
+  },
+  async claudeAncestor() {
+    let pid = process.ppid;
+    for (let depth = 0; depth < 32 && pid > 1; depth++) {
+      const args = await ps("args=", pid);
+      if (args === null) return null;
+      if (basename2(args.split(/\s+/)[0]) === "claude") {
+        const start = await ps("lstart=", pid);
+        return start === null ? null : { pid, start };
+      }
+      const parent = Number.parseInt(await ps("ppid=", pid) ?? "", 10);
+      if (!Number.isInteger(parent) || parent <= 1) return null;
+      pid = parent;
+    }
+    return null;
+  }
+};
+
+// src/lock.ts
 function isPidAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -22068,17 +22098,27 @@ async function withLock(file2, fn, opts = {}) {
   }
 }
 var runnerLockPath = (project) => join5(project.vostDir, "runner.lock");
-async function readRunnerLock(project) {
+function parseRunnerLock(text) {
   try {
-    const raw = JSON.parse(await readFile5(runnerLockPath(project), "utf8"));
+    const raw = JSON.parse(text);
     if (typeof raw !== "object" || raw === null) return null;
     const r = raw;
     if (typeof r.pid !== "number" || typeof r.sessionId !== "string" || typeof r.startedAt !== "string") return null;
-    if (!isPidAlive(r.pid)) return null;
-    return { pid: r.pid, sessionId: r.sessionId, startedAt: r.startedAt };
+    return { pid: r.pid, sessionId: r.sessionId, startedAt: r.startedAt, ...typeof r.processStart === "string" ? { processStart: r.processStart } : {} };
   } catch {
     return null;
   }
+}
+async function lockHolderAlive(lock, procs = realProcesses) {
+  if (!isPidAlive(lock.pid)) return false;
+  if (lock.processStart === void 0) return true;
+  const start = await procs.startTime(lock.pid);
+  return start === null || start === lock.processStart;
+}
+async function readRunnerLock(project, procs = realProcesses) {
+  const text = await readFile5(runnerLockPath(project), "utf8").catch(() => null);
+  const lock = text === null ? null : parseRunnerLock(text);
+  return lock && await lockHolderAlive(lock, procs) ? lock : null;
 }
 
 // src/job/schema.ts
@@ -22114,6 +22154,8 @@ var SliceSchema = external_exports.strictObject({
   headCommit: external_exports.string().nullable().default(null),
   state: external_exports.enum(["pending", "building", "gating", "passed", "merged", "stale"]).default("pending"),
   attempt: external_exports.number().int().min(0).default(0),
+  /** Rounds granted beyond maxRounds: one each time a maxRounds block is answered. */
+  extraRounds: external_exports.number().int().min(0).default(0),
   gate: external_exports.strictObject({
     verdict: external_exports.enum(["pass", "fail"]),
     commit: external_exports.string(),
@@ -22306,12 +22348,12 @@ async function checkBranches(project, names, opts = {}) {
   }
   return problems;
 }
-var branchProblemText = (ps) => ps.map((p) => `  ${p.message}`).join("\n");
+var branchProblemText = (ps2) => ps2.map((p) => `  ${p.message}`).join("\n");
 
 // src/request.ts
 import { createHash as createHash2 } from "node:crypto";
 import { statSync } from "node:fs";
-import { basename as basename2, resolve as resolve2 } from "node:path";
+import { basename as basename3, resolve as resolve2 } from "node:path";
 var LINEAR_URL = /^https:\/\/linear\.app\/[^/\s]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/[^\s]*)?$/;
 function classifyInput(raw, cwd) {
   const s = raw.trim();
@@ -22333,7 +22375,7 @@ function splitBase(raw) {
 function deriveTitle(content, fallback) {
   const line = content.split(/\r?\n/).map((l) => l.replace(/^\s*#+\s*/, "").trim()).find((l) => l !== "");
   const t = (line ?? fallback).replace(/\s+/g, " ");
-  return t.length > 80 ? `${t.slice(0, 77).trimEnd()}...` : t || basename2(fallback);
+  return t.length > 80 ? `${t.slice(0, 77).trimEnd()}...` : t || basename3(fallback);
 }
 var sha256 = (s) => createHash2("sha256").update(s).digest("hex");
 var CONTENT_MARK = "<!-- vost:request-content -->";
@@ -22970,27 +23012,27 @@ function parsePlan(markdown) {
     if (headings.has(t.n)) err(`task ${t.n} is defined twice`, t.line);
     else headings.set(t.n, t);
   }
-  const sliceOf2 = /* @__PURE__ */ new Map();
+  const sliceOf3 = /* @__PURE__ */ new Map();
   for (const s of slices) {
     for (const n of s.tasks) {
       if (!headings.has(n)) err(`slice ${s.n} lists task ${n}, which has no "### Task ${n}:" heading`, block.line);
-      const prev = sliceOf2.get(n);
+      const prev = sliceOf3.get(n);
       if (prev !== void 0) err(`task ${n} belongs to two slices (${prev} and ${s.n})`, block.line);
-      else sliceOf2.set(n, s.n);
+      else sliceOf3.set(n, s.n);
     }
   }
   for (const t of headings.values()) {
-    if (!sliceOf2.has(t.n)) err(`task ${t.n} belongs to no slice`, t.line);
+    if (!sliceOf3.has(t.n)) err(`task ${t.n} belongs to no slice`, t.line);
   }
   for (const t of headings.values()) {
-    const own2 = sliceOf2.get(t.n);
+    const own2 = sliceOf3.get(t.n);
     if (own2 === void 0) continue;
     for (const dep of t.dependsOn) {
       if (!headings.has(dep)) {
         err(`task ${t.n} depends on task ${dep}, which does not exist`, t.line);
         continue;
       }
-      const ds = sliceOf2.get(dep);
+      const ds = sliceOf3.get(dep);
       if (ds !== void 0 && ds > own2) {
         err(`task ${t.n} (slice ${own2}) depends on task ${dep} in a later slice (${ds})`, t.line);
       }
@@ -22999,7 +23041,7 @@ function parsePlan(markdown) {
   if (errors.length > 0) return errors;
   return {
     slices,
-    tasks: [...headings.values()].map((t) => ({ n: t.n, title: t.title, slice: sliceOf2.get(t.n), dependsOn: t.dependsOn }))
+    tasks: [...headings.values()].map((t) => ({ n: t.n, title: t.title, slice: sliceOf3.get(t.n), dependsOn: t.dependsOn }))
   };
 }
 var planErrorText = (errors) => errors.map((e) => `  ${e.line !== void 0 ? `line ${e.line}: ` : ""}${e.message}`).join("\n");
@@ -23145,7 +23187,7 @@ ${lines.join("\n")}${lines.length ? "\n" : ""}`);
 };
 
 // src/hook.ts
-import { basename as basename3 } from "node:path";
+import { basename as basename4 } from "node:path";
 function heredocTag(line, at) {
   let j = at + 2;
   const strip = line[j] === "-";
@@ -23344,8 +23386,8 @@ function stripPrefix(words) {
     if (head === void 0) return w;
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head) || KEYWORDS.has(head)) {
       w = w.slice(1);
-    } else if (WRAPPERS.has(basename3(head))) {
-      const isEnv = basename3(head) === "env";
+    } else if (WRAPPERS.has(basename4(head))) {
+      const isEnv = basename4(head) === "env";
       w = w.slice(1);
       while (w[0]?.startsWith("-")) w = w.slice(isEnv && ENV_VALUE_FLAGS.has(w[0]) ? 2 : 1);
     } else {
@@ -23376,7 +23418,7 @@ function scan2(line, found, depth = 0) {
     const words = stripPrefix(raw);
     const head = words[0];
     if (head === void 0) continue;
-    const cmd = basename3(head);
+    const cmd = basename4(head);
     const args = words.slice(1);
     if (SHELLS.has(cmd) || cmd === "eval") {
       if (cmd === "eval") scan2(args.join(" "), found, depth + 1);
@@ -23389,7 +23431,7 @@ function scan2(line, found, depth = 0) {
     if (VOST_BINS.has(cmd)) vostArgs = args;
     else if (cmd === "node" || SHELLS.has(cmd)) {
       const k = args.findIndex((a) => !a.startsWith("-"));
-      if (k >= 0 && VOST_BINS.has(basename3(args[k]))) vostArgs = args.slice(k + 1);
+      if (k >= 0 && VOST_BINS.has(basename4(args[k]))) vostArgs = args.slice(k + 1);
     }
     if (vostArgs && positionals(vostArgs, /* @__PURE__ */ new Set())[0] === "approve") found.approve = true;
     if (cmd === "git") {
@@ -23460,6 +23502,128 @@ var hookCommand = {
   }
 };
 
+// src/commands/next.ts
+import { dirname as dirname6, join as join15 } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// src/next.ts
+import { join as join14 } from "node:path";
+var HOLDS_SLOT = ["building", "reviewing", "publishing"];
+function sliceLeadPrompt(env, job, slice, config2) {
+  const dir = jobDir(env.project, job.id);
+  const sliceDir = join14(dir, "slices", String(slice.n));
+  const retry = slice.attempt > 0 && slice.gate?.verdict === "fail";
+  const lines = [
+    `Job folder: ${dir}`,
+    `Worktree: ${worktreePath(env.project, slice)}`,
+    `Branch: ${slice.branch}`,
+    `Slice: ${slice.n} of ${job.slices.length}: ${slice.title}`,
+    "",
+    `Plan: ${join14(dir, "plan.md")} (the tasks of slice ${slice.n} are listed in its vost-slices block)`,
+    `Design: ${join14(dir, "design.md")}`,
+    `Ledger: ${join14(dir, "ledger.md")}`,
+    `Slice folder: ${sliceDir} (task briefs, reports, review packages; set VOST_SDD_WORKSPACE to it)`,
+    `Skill folder: ${join14(env.pluginRoot, "skills", "subagent-driven-development")} (read SKILL.md there first and follow it)`,
+    `Result file: ${join14(sliceDir, "result.json")}`,
+    `Maximum fix rounds per task review: ${config2.maxRounds}`,
+    "",
+    "Drive every task of this slice, in order, through a fresh implementer and a task reviewer. If the ledger already shows finished tasks of this slice, resume after them and never repeat them.",
+    `If ${join14(dir, "blocked.md")} exists and ends with an Answer section, that answer is the user's decision: follow it.`,
+    `If ${join14(sliceDir, "result.json")} already exists with status ready and every task has its report, do nothing more and return its status line.`,
+    `If ${join14(sliceDir, "finish-feedback.md")} exists, read it first: the CLI refused to finish the slice for the reasons it lists. Fix them.`
+  ];
+  if (retry) {
+    lines.push(
+      `The gate failed ${slice.attempt} time(s). The log of the last failure is ${join14(sliceDir, `gate-${slice.attempt}.log`)}; read it and fix the failing checks with new commits.`
+    );
+  }
+  return lines.join("\n");
+}
+function sliceAction(env, job, config2) {
+  const base = { jobId: job.id };
+  const slice = job.slices.find((s) => s.state !== "passed" && s.state !== "merged");
+  if (!slice) return { ...base, key: `wait:${job.id}`, kind: "waiting", reason: "every slice passed the gate; the final review is not part of this release" };
+  const n = String(slice.n);
+  switch (slice.state) {
+    case "pending":
+      return { ...base, key: `prepare:${job.id}:${n}`, kind: "cli", args: ["prepare", job.id, n] };
+    case "gating":
+    case "stale":
+      return { ...base, key: `gate:${job.id}:${n}`, kind: "cli", args: ["gate", job.id, n] };
+    default: {
+      if (slice.attempt >= config2.maxRounds + slice.extraRounds && slice.gate?.verdict === "fail") {
+        return { ...base, key: `slice-done:${job.id}:${n}`, kind: "cli", args: ["slice-done", job.id, n] };
+      }
+      if (slice.parentCommit === null) return { ...base, key: `prepare:${job.id}:${n}`, kind: "cli", args: ["prepare", job.id, n] };
+      return {
+        ...base,
+        key: `lead:${job.id}:${n}`,
+        kind: "agent",
+        agent: "vost:slice-lead",
+        prompt: sliceLeadPrompt(env, job, slice, config2),
+        after: ["slice-done", job.id, n]
+      };
+    }
+  }
+}
+function nextActions(jobs, config2, running, env) {
+  const sorted = [...jobs].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const inFlight = new Set(running);
+  let slots = sorted.filter((j) => HOLDS_SLOT.includes(j.state) || j.state === "queued" && inFlight.has(`start:${j.id}`)).length;
+  const out = [];
+  for (const job of sorted) {
+    if (job.state === "queued") {
+      const key = `start:${job.id}`;
+      if (inFlight.has(key)) continue;
+      if (slots < config2.concurrency) {
+        slots++;
+        out.push({ key, jobId: job.id, kind: "cli", args: ["start", job.id] });
+      } else {
+        out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `no free queue slot (concurrency ${config2.concurrency})` });
+      }
+    } else if (job.state === "building") {
+      const action = sliceAction(env, job, config2);
+      if (!inFlight.has(action.key)) out.push(action);
+    } else if (job.state === "reviewing" || job.state === "publishing") {
+      out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `${job.state} is not part of this release` });
+    }
+  }
+  return out;
+}
+
+// src/commands/next.ts
+function pluginRoot() {
+  const here = dirname6(fileURLToPath(import.meta.url));
+  return here.endsWith(join15("src", "commands")) ? join15(here, "..", "..") : join15(here, "..");
+}
+var nextCommand = {
+  usage: "[--running <key,key>]   what the orchestrator should do now (use --json)",
+  async run(args, ctx) {
+    let running = [];
+    const i = args.indexOf("--running");
+    if (i >= 0) {
+      const v = args[i + 1];
+      if (v === void 0) throw usageError("--running needs a comma-separated list of keys");
+      running = v.split(",").filter(Boolean);
+    }
+    if (args.length !== (i >= 0 ? 2 : 0)) throw usageError("usage: vost next [--running <key,key>]");
+    const project = await findProject(ctx.cwd);
+    const { config: config2 } = await loadConfig(project);
+    const actions = nextActions(await listJobs(project), config2, running, { project, pluginRoot: pluginRoot() });
+    if (ctx.json) ctx.out(`${JSON.stringify(actions)}
+`);
+    else if (actions.length === 0) ctx.err("nothing to do\n");
+    else {
+      for (const a of actions) {
+        const what = a.kind === "cli" ? `vost ${a.args.join(" ")}` : a.kind === "agent" ? `agent ${a.agent}` : `waiting: ${a.reason}`;
+        ctx.err(`${a.key.padEnd(40)} ${what}
+`);
+      }
+    }
+    return 0;
+  }
+};
+
 // src/commands/prepare.ts
 var prepareCommand = {
   usage: "<id> <slice>   create the slice's branch and worktree and run setup",
@@ -23482,7 +23646,7 @@ parent: ${slice.parentCommit}
 
 // src/commands/revise.ts
 import { appendFile as appendFile6 } from "node:fs/promises";
-import { join as join14 } from "node:path";
+import { join as join16 } from "node:path";
 var reviseCommand = {
   usage: "<id> [--to design]   send the design or plan back; the change request is read from stdin",
   async run(args, ctx) {
@@ -23507,12 +23671,252 @@ var reviseCommand = {
       return transition(j, to, {});
     });
     const at = (/* @__PURE__ */ new Date()).toISOString();
-    await appendFile6(join14(jobDir(project, job.id), "revisions.md"), `## ${at} (${found.state} -> ${to})
+    await appendFile6(join16(jobDir(project, job.id), "revisions.md"), `## ${at} (${found.state} -> ${to})
 
 ${text}
 
 `);
-    report(ctx, job, `${job.id}: sent back to ${to}; the request is in ${join14(jobDir(project, job.id), "revisions.md")}`);
+    report(ctx, job, `${job.id}: sent back to ${to}; the request is in ${join16(jobDir(project, job.id), "revisions.md")}`);
+    return 0;
+  }
+};
+
+// src/runner.ts
+import { mkdir as mkdir10, readFile as readFile10, rename as rename3, rm as rm5 } from "node:fs/promises";
+import { join as join17 } from "node:path";
+var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+async function holder(project) {
+  const text = await readFile10(runnerLockPath(project), "utf8").catch(() => null);
+  return text === null ? null : parseRunnerLock(text);
+}
+async function acquireRunner(project, sessionId, opts = {}) {
+  if (!SESSION_ID.test(sessionId)) throw usageError(`invalid session id "${sessionId}"`);
+  const procs = opts.procs ?? realProcesses;
+  let me = await procs.claudeAncestor();
+  if (me === null) {
+    if (!opts.force) {
+      throw blocked("no `claude` process found above this command, so the runner lock cannot name its holder; run it from a Claude Code session, or pass --force to use the parent process");
+    }
+    const start = await procs.startTime(process.ppid);
+    if (start === null) throw blocked(`cannot read the start time of the parent process ${process.ppid}`);
+    me = { pid: process.ppid, start };
+  }
+  const mine = me;
+  await mkdir10(project.vostDir, { recursive: true });
+  return withLock(join17(project.vostDir, "runner.guard"), async () => {
+    const current = await holder(project);
+    if (current && current.sessionId !== sessionId && await lockHolderAlive(current, procs)) {
+      throw refused(`another /vost:run is active in this project: session ${current.sessionId}, process ${current.pid}, started ${current.startedAt}`);
+    }
+    const lock = {
+      pid: mine.pid,
+      sessionId,
+      startedAt: current && current.sessionId === sessionId ? current.startedAt : (opts.now?.() ?? /* @__PURE__ */ new Date()).toISOString(),
+      processStart: mine.start
+    };
+    await writeFileAtomic(runnerLockPath(project), `${JSON.stringify(lock, null, 2)}
+`);
+    return lock;
+  });
+}
+async function releaseRunner(project, sessionId, opts = {}) {
+  const procs = opts.procs ?? realProcesses;
+  await mkdir10(project.vostDir, { recursive: true });
+  return withLock(join17(project.vostDir, "runner.guard"), async () => {
+    const current = await holder(project);
+    if (current === null) return false;
+    if (current.sessionId !== sessionId && await lockHolderAlive(current, procs)) {
+      throw refused(`the runner lock belongs to session ${current.sessionId} (process ${current.pid}), not to this session`);
+    }
+    const moved = `${runnerLockPath(project)}.released`;
+    await rename3(runnerLockPath(project), moved).catch(() => {
+    });
+    await rm5(moved, { force: true });
+    return true;
+  });
+}
+
+// src/commands/runner-start.ts
+var runnerStartCommand = {
+  usage: "<session-id> [--force]   take the project's runner lock (refused while another session holds it)",
+  async run(args, ctx) {
+    const force = args.includes("--force");
+    const rest = args.filter((a) => a !== "--force");
+    if (rest.length !== 1) throw usageError("usage: vost runner-start <session-id> [--force]");
+    const project = await findProject(ctx.cwd);
+    const lock = await acquireRunner(project, rest[0], { force });
+    if (ctx.json) ctx.out(`${JSON.stringify(lock)}
+`);
+    else ctx.err(`runner lock taken: session ${lock.sessionId}, process ${lock.pid}, since ${lock.startedAt}
+`);
+    return 0;
+  }
+};
+
+// src/commands/runner-stop.ts
+var runnerStopCommand = {
+  usage: "<session-id>   release the runner lock held by this session",
+  async run(args, ctx) {
+    if (args.length !== 1) throw usageError("usage: vost runner-stop <session-id>");
+    const project = await findProject(ctx.cwd);
+    const released = await releaseRunner(project, args[0]);
+    if (ctx.json) ctx.out(`${JSON.stringify({ released })}
+`);
+    else ctx.err(released ? "runner lock released\n" : "no runner lock was held\n");
+    return 0;
+  }
+};
+
+// src/commands/slice-done.ts
+import { existsSync as existsSync4 } from "node:fs";
+import { readFile as readFile11, rm as rm6, writeFile as writeFile8, mkdir as mkdir11 } from "node:fs/promises";
+import { join as join18 } from "node:path";
+var ResultSchema = external_exports.strictObject({
+  status: external_exports.enum(["ready", "blocked"]),
+  tasks: external_exports.array(external_exports.number().int().min(1)),
+  question: external_exports.string().optional()
+});
+var sliceOf2 = (job, n) => {
+  const s = job.slices.find((x) => x.n === n);
+  if (!s) throw refused(`job ${job.id} has no slice ${n}`);
+  return s;
+};
+async function plannedTasks(project, job, n) {
+  const text = await readFile11(docPath(project, job, "plan"), "utf8").catch(() => "");
+  const parsed = parsePlan(text);
+  return Array.isArray(parsed) ? [] : parsed.slices.find((s) => s.n === n)?.tasks ?? [];
+}
+async function fail(project, job, n, sliceDir, reason) {
+  const marker = join18(sliceDir, "finish-failures");
+  if (!existsSync4(marker)) {
+    await writeFile8(marker, "1\n");
+    await writeFile8(join18(sliceDir, "finish-feedback.md"), `# The CLI refused to finish slice ${n}
+
+${reason}
+`);
+    throw refused(`slice ${n} is not finished: ${reason} (the slice-lead gets one more run)`);
+  }
+  await blockJob(
+    project,
+    job,
+    `Slice ${n} could not be finished after a retry: ${reason}.`,
+    "Look at the worktree and the slice folder, fix what is missing, then answer with /vost:answer."
+  );
+  throw blocked(`slice ${n} is not finished: ${reason}; the job is blocked`);
+}
+async function finishSlice(project, found, n) {
+  const job = await resolveJob(project, found.id);
+  const slice = sliceOf2(job, n);
+  if (slice.state === "gating" || slice.state === "passed") return slice;
+  if (slice.state !== "building") throw refused(`slice ${n} is in state ${slice.state}, not building`);
+  if (slice.parentCommit === null) throw refused(`slice ${n} has not been prepared; run vost prepare first`);
+  const { config: config2 } = await loadConfig(project);
+  const sliceDir = join18(jobDir(project, job.id), "slices", String(n));
+  await mkdir11(sliceDir, { recursive: true });
+  const dir = await ensureWorktree(project, job, n);
+  const head = await gitOut(dir, ["rev-parse", "HEAD"]) ?? "";
+  if (slice.gate?.verdict === "fail" && slice.attempt >= config2.maxRounds + slice.extraRounds && head === slice.gate.commit) {
+    await updateJob(project, job.id, (j) => ({ ...j, slices: j.slices.map((s) => s.n === n ? { ...s, extraRounds: s.extraRounds + 1 } : s) }));
+    await blockJob(
+      project,
+      job,
+      `Slice ${n} failed the gate ${slice.attempt} times (maxRounds is ${config2.maxRounds}${slice.extraRounds ? `, plus ${slice.extraRounds} granted` : ""}). The last log is ${join18(sliceDir, `gate-${slice.attempt}.log`)}.`,
+      "Answering with /vost:answer grants exactly one more round for this slice (give the lead guidance in the answer); if that round fails too, the job is blocked again. Or cancel or revise the job."
+    );
+    throw blocked(`slice ${n} used all ${config2.maxRounds} rounds; the job is blocked`);
+  }
+  let result;
+  try {
+    result = ResultSchema.parse(JSON.parse(await readFile11(join18(sliceDir, "result.json"), "utf8")));
+  } catch (e) {
+    const why = e instanceof external_exports.ZodError ? "invalid" : "missing or not valid JSON";
+    return fail(project, job, n, sliceDir, `${join18(sliceDir, "result.json")} is ${why}; write {"status":"ready"|"blocked","tasks":[...]} there`);
+  }
+  if (result.status === "blocked") {
+    const question = result.question?.trim() || "The slice-lead reported blocked without a question; read ledger.md in the job folder.";
+    await blockJob(project, job, `The slice-lead of slice ${n} cannot continue.`, question);
+    await rm6(join18(sliceDir, "result.json"), { force: true });
+    return slice;
+  }
+  const planned = await plannedTasks(project, job, n);
+  const missing = planned.filter((k) => !existsSync4(join18(sliceDir, `task-${k}-report.md`)) || !result.tasks.includes(k));
+  if (planned.length === 0) return fail(project, job, n, sliceDir, "plan.md no longer lists this slice's tasks");
+  if (missing.length > 0) return fail(project, job, n, sliceDir, `no report or no result entry for task(s) ${missing.join(", ")}`);
+  const dirty = await gitOut(dir, ["status", "--porcelain"]);
+  if (dirty) return fail(project, job, n, sliceDir, `the worktree has uncommitted changes:
+${dirty}`);
+  if (slice.gate?.verdict === "fail" && head === slice.gate.commit) {
+    return fail(project, job, n, sliceDir, "there are no new commits since the gate failed; fix the failing checks with new commits");
+  }
+  if (head === slice.parentCommit || (await git2(project, ["merge-base", "--is-ancestor", slice.parentCommit, head], dir)).code !== 0) {
+    return fail(project, job, n, sliceDir, "the branch has no new commits on top of its parent commit");
+  }
+  const messages = await gitOut(dir, ["log", "--format=%B%x00", `${slice.parentCommit}..${head}`]) ?? "";
+  if (messages.includes(job.id)) {
+    return fail(project, job, n, sliceDir, `a commit message contains the job ID ${job.id}; reword those commits (the job ID never appears in commits)`);
+  }
+  const updated = await updateJob(project, job.id, (j) => ({
+    ...j,
+    slices: j.slices.map((s) => s.n === n ? { ...s, state: "gating", headCommit: head } : s)
+  }));
+  await rm6(join18(sliceDir, "finish-failures"), { force: true });
+  await rm6(join18(sliceDir, "finish-feedback.md"), { force: true });
+  await rm6(join18(sliceDir, "result.json"), { force: true });
+  return sliceOf2(updated, n);
+}
+var sliceDoneCommand = {
+  usage: "<id> <slice>   check the slice-lead's result and move the slice to the gate",
+  async run(args, ctx) {
+    if (args.length !== 2) throw usageError("usage: vost slice-done <id> <slice>");
+    const n = parseSliceArg(args[1]);
+    const project = await findProject(ctx.cwd);
+    const job = await resolveJob(project, args[0]);
+    const slice = await finishSlice(project, job, n);
+    const after = await resolveJob(project, job.id);
+    if (after.state === "blocked") {
+      if (ctx.json) ctx.out(`${JSON.stringify({ id: after.id, slice: n, state: "blocked" })}
+`);
+      else ctx.err(`${after.id}: blocked by the slice-lead's question; see blocked.md
+`);
+      return 4;
+    }
+    if (ctx.json) ctx.out(`${JSON.stringify({ id: after.id, slice: n, state: slice.state, headCommit: slice.headCommit })}
+`);
+    else ctx.err(`${after.id}: slice ${n} is ${slice.state}
+`);
+    return 0;
+  }
+};
+
+// src/start.ts
+import { join as join19 } from "node:path";
+var HOLDS_SLOT2 = ["building", "reviewing", "publishing"];
+async function startJob(project, found) {
+  if (found.state !== "queued") throw refused(`job ${found.id} is in state ${found.state}, not queued`);
+  const { config: config2 } = await loadConfig(project);
+  const slots = async () => (await listJobs(project)).filter((j) => j.id !== found.id && HOLDS_SLOT2.includes(j.state)).length;
+  if (await slots() >= config2.concurrency) throw refused(`no queue slot is free (concurrency ${config2.concurrency})`);
+  const result = await baseline(project, found);
+  if (result.verdict !== "pass") throw blocked(`the baseline checks on ${config2.base} did not pass; job ${found.id} is blocked`);
+  const facts = await documentFacts(project, found);
+  return withLock(join19(project.vostDir, "slots.lock"), async () => {
+    const slotFree = await slots() < config2.concurrency;
+    return updateJob(project, found.id, (j) => {
+      if (j.state !== "queued") throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
+      return transition(j, "building", { ...facts, baselineGreen: true, slotFree });
+    });
+  });
+}
+var startById = async (project, ref) => startJob(project, await resolveJob(project, ref));
+
+// src/commands/start.ts
+var startCommand = {
+  usage: "<id>   move a queued job to building (checks approvals, a free slot and the baseline)",
+  async run(args, ctx) {
+    const { ref } = takeRef(args, "vost start <id>");
+    const project = await findProject(ctx.cwd);
+    const job = await startById(project, ref);
+    report(ctx, job, `${job.id}: building`);
     return 0;
   }
 };
@@ -23580,7 +23984,7 @@ ${" ".repeat(44)}-> ${w}` : ""}
 };
 
 // src/commands/submit.ts
-import { readFile as readFile10 } from "node:fs/promises";
+import { readFile as readFile12 } from "node:fs/promises";
 var submitCommand = {
   usage: "<id>   send the finished design (or plan) for your approval",
   async run(args, ctx) {
@@ -23591,7 +23995,7 @@ var submitCommand = {
     if (!to) throw refused(`nothing to submit: job ${found.id} is in state ${found.state}`);
     let slices = null;
     if (found.state === "plan") {
-      const text = await readFile10(docPath(project, found, "plan"), "utf8").catch(() => null);
+      const text = await readFile12(docPath(project, found, "plan"), "utf8").catch(() => null);
       if (text === null) throw refused("plan.md does not exist");
       const parsed = parsePlan(text);
       if (Array.isArray(parsed)) throw refused(`plan.md is invalid:
@@ -23627,10 +24031,15 @@ var commands = {
   status: statusCommand,
   prepare: prepareCommand,
   gate: gateCommand,
-  hook: hookCommand
+  hook: hookCommand,
+  next: nextCommand,
+  start: startCommand,
+  "slice-done": sliceDoneCommand,
+  "runner-start": runnerStartCommand,
+  "runner-stop": runnerStopCommand
 };
 function usageText() {
-  const lines = Object.entries(commands).map(([name, c]) => `  vost ${name.padEnd(8)} ${c.usage}`);
+  const lines = Object.entries(commands).map(([name, c]) => `  vost ${name.padEnd(13)} ${c.usage}`);
   return [
     "Usage: vost <command> [options]",
     "",

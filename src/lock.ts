@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rename, stat, unlink, link } from "node:fs/promi
 import { dirname, join } from "node:path";
 import { blocked } from "./errors.js";
 import type { Project } from "./paths.js";
+import { realProcesses, type ProcessTable } from "./procs.js";
 
 export function isPidAlive(pid: number): boolean {
   try {
@@ -83,21 +84,38 @@ export async function withLock<T>(file: string, fn: () => Promise<T>, opts: Lock
   }
 }
 
-/** `.vost/runner.lock`: written by `/vost:run` (Phase 5); read by the protection hook. */
-export type RunnerLock = { pid: number; sessionId: string; startedAt: string };
+/**
+ * `.vost/runner.lock`: written by `vost runner-start`; read by the protection hook.
+ * `processStart` is the holder's `ps -o lstart=` value, so a reused pid is not mistaken for it.
+ */
+export type RunnerLock = { pid: number; sessionId: string; startedAt: string; processStart?: string };
 
 export const runnerLockPath = (project: Project) => join(project.vostDir, "runner.lock");
 
-/** Returns the runner lock if present, well-formed and its process is still running. */
-export async function readRunnerLock(project: Project): Promise<RunnerLock | null> {
+export function parseRunnerLock(text: string): RunnerLock | null {
   try {
-    const raw: unknown = JSON.parse(await readFile(runnerLockPath(project), "utf8"));
+    const raw: unknown = JSON.parse(text);
     if (typeof raw !== "object" || raw === null) return null;
     const r = raw as Record<string, unknown>;
     if (typeof r.pid !== "number" || typeof r.sessionId !== "string" || typeof r.startedAt !== "string") return null;
-    if (!isPidAlive(r.pid)) return null;
-    return { pid: r.pid, sessionId: r.sessionId, startedAt: r.startedAt };
+    return { pid: r.pid, sessionId: r.sessionId, startedAt: r.startedAt, ...(typeof r.processStart === "string" ? { processStart: r.processStart } : {}) };
   } catch {
     return null;
   }
+}
+
+/** True while the lock's process is running (and, when its start time is recorded, is the same process). */
+export async function lockHolderAlive(lock: RunnerLock, procs: ProcessTable = realProcesses): Promise<boolean> {
+  if (!isPidAlive(lock.pid)) return false;
+  if (lock.processStart === undefined) return true;
+  // ps failing (null) must not free the lock: only a different start time means the pid was reused
+  const start = await procs.startTime(lock.pid);
+  return start === null || start === lock.processStart;
+}
+
+/** Returns the runner lock if present, well-formed and its process is still running. */
+export async function readRunnerLock(project: Project, procs: ProcessTable = realProcesses): Promise<RunnerLock | null> {
+  const text = await readFile(runnerLockPath(project), "utf8").catch(() => null);
+  const lock = text === null ? null : parseRunnerLock(text);
+  return lock && (await lockHolderAlive(lock, procs)) ? lock : null;
 }

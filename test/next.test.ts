@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import { JobSchema, SliceSchema, type Job } from "../src/job/schema.js";
+import { nextActions, type NextEnv } from "../src/next.js";
+import { baseConfig } from "./factory.js";
+
+const env: NextEnv = {
+  project: { root: "/w/app", vostDir: "/w/app/.vost", jobsDir: "/w/app/.vost/jobs", name: "app" },
+  pluginRoot: "/plugin",
+};
+const cfg = (over: Record<string, unknown> = {}) => parseConfig(baseConfig(over));
+
+const slice = (n: number, over: Record<string, unknown> = {}) =>
+  SliceSchema.parse({ n, title: `s${n}`, branch: `feature/s${n}`, worktree: `../.worktrees-app/feature/s${n}`, ...over });
+
+function job(seq: number, state: Job["state"], slices: Job["slices"] = [slice(1), slice(2)], over: Partial<Job> = {}): Job {
+  return JobSchema.parse({
+    schemaVersion: 1,
+    id: `${String(seq).padStart(3, "0")}-job`,
+    title: "t",
+    source: { type: "text", ref: "inline", sha256: "a".repeat(64) },
+    base: "main",
+    state,
+    slices,
+    createdAt: `2026-12-30T10:0${seq}:00Z`,
+    updatedAt: "2026-12-30T10:00:00Z",
+    ...over,
+  });
+}
+
+describe("nextActions", () => {
+  it("with concurrency 2 and three queued jobs, the two oldest start", () => {
+    const a = nextActions([job(3, "queued"), job(1, "queued"), job(2, "queued")], cfg({ concurrency: 2 }), [], env);
+    expect(a.filter((x) => x.kind === "cli").map((x) => x.key)).toEqual(["start:001-job", "start:002-job"]);
+    expect(a.find((x) => x.jobId === "003-job")).toMatchObject({ kind: "waiting" });
+  });
+
+  it("a building job holds a slot, and a started job is not started twice", () => {
+    const jobs = [job(1, "building"), job(2, "queued"), job(3, "queued")];
+    const a = nextActions(jobs, cfg({ concurrency: 2 }), ["start:002-job"], env);
+    expect(a.filter((x) => x.kind !== "waiting").map((x) => x.jobId)).toEqual(["001-job"]);
+    expect(a.find((x) => x.jobId === "003-job")).toMatchObject({ kind: "waiting" });
+  });
+
+  it("a blocked job frees its slot", () => {
+    const jobs = [job(1, "blocked", [slice(1)], { resumeState: "building" }), job(2, "queued")];
+    const a = nextActions(jobs, cfg({ concurrency: 1 }), [], env);
+    expect(a).toEqual([{ key: "start:002-job", jobId: "002-job", kind: "cli", args: ["start", "002-job"] }]);
+  });
+
+  it("a job in building with nothing running gets its interrupted step again", () => {
+    const building = slice(1, { state: "building", parentCommit: "p".repeat(40), headCommit: "p".repeat(40) });
+    const j = job(1, "building", [building, slice(2)]);
+    const a = nextActions([j], cfg(), [], env);
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ key: "lead:001-job:1", kind: "agent", agent: "vost:slice-lead", after: ["slice-done", "001-job", "1"] });
+    expect(nextActions([j], cfg(), ["lead:001-job:1"], env)).toEqual([]);
+    const gating = job(1, "building", [{ ...building, state: "gating" }, slice(2)]);
+    expect(nextActions([gating], cfg(), [], env)[0]).toMatchObject({ kind: "cli", args: ["gate", "001-job", "1"] });
+  });
+
+  it("a passed slice is followed by prepare for the next one", () => {
+    const passed = slice(1, { state: "passed", parentCommit: "p", headCommit: "h" });
+    const a = nextActions([job(1, "building", [passed, slice(2)])], cfg(), [], env);
+    expect(a).toEqual([{ key: "prepare:001-job:2", jobId: "001-job", kind: "cli", args: ["prepare", "001-job", "2"] }]);
+  });
+
+  it("no action is returned for jobs waiting for approval", () => {
+    const states = ["design", "design_review", "plan", "plan_review", "pr_review", "done", "cancelled"] as const;
+    expect(nextActions(states.map((s, i) => job(i + 1, s)), cfg(), [], env)).toEqual([]);
+  });
+
+  it("the slice-lead prompt starts with the four fixed lines and points to the gate log after a FAIL", () => {
+    const failed = slice(1, {
+      state: "building",
+      parentCommit: "p".repeat(40),
+      headCommit: "h".repeat(40),
+      attempt: 2,
+      gate: { verdict: "fail", commit: "h".repeat(40), parent: "p".repeat(40), configSha256: "c" },
+    });
+    const a = nextActions([job(1, "building", [failed])], cfg({ maxRounds: 3 }), [], env)[0]!;
+    if (a.kind !== "agent") throw new Error("expected an agent action");
+    const lines = a.prompt.split("\n");
+    expect(lines.slice(0, 4).map((l) => l.split(":")[0])).toEqual(["Job folder", "Worktree", "Branch", "Slice"]);
+    expect(lines[1]).toBe("Worktree: /w/.worktrees-app/feature/s1");
+    expect(a.prompt).toContain("/w/app/.vost/jobs/001-job/slices/1/gate-2.log");
+    expect(a.prompt).toContain("/plugin/skills/subagent-driven-development");
+  });
+
+  it("a slice that used all its rounds is not started again: slice-done blocks the job", () => {
+    const failed = slice(1, {
+      state: "building",
+      parentCommit: "p".repeat(40),
+      headCommit: "h".repeat(40),
+      attempt: 3,
+      gate: { verdict: "fail", commit: "h".repeat(40), parent: "p".repeat(40), configSha256: "c" },
+    });
+    const a = nextActions([job(1, "building", [failed])], cfg({ maxRounds: 3 }), [], env);
+    expect(a.map((x) => x.kind)).toEqual(["cli"]);
+    expect(a[0]).toMatchObject({ args: ["slice-done", "001-job", "1"] });
+  });
+
+  it("a building job whose slices all passed waits", () => {
+    const passed = [slice(1, { state: "passed" }), slice(2, { state: "passed" })];
+    expect(nextActions([job(1, "building", passed)], cfg(), [], env)[0]).toMatchObject({ kind: "waiting" });
+  });
+});

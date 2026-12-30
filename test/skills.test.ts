@@ -76,6 +76,19 @@ describe("skills", () => {
     }
   });
 
+  it("run is model-driven, never calls vost approve, and names the loop commands", () => {
+    const t = skills.find((s) => s.n === "run")!.text;
+    expect(userOnly(t)).toBe(false);
+    expect(t).not.toMatch(/bin\/vost" approve/);
+    expect(/^allowed-tools:.*\bapprove\b/m.test(t)).toBe(false);
+    for (const c of ["runner-start", "next --json --running", "runner-stop", "run_in_background"]) expect(t).toContain(c);
+    expect(t).toContain("${CLAUDE_SESSION_ID}");
+  });
+
+  it("approve continues into run when the plan was approved", () => {
+    expect(skills.find((s) => s.n === "approve")!.text).toContain("vost:run");
+  });
+
   it("the ported skills and the new skill exist", () => {
     for (const n of [
       "new",

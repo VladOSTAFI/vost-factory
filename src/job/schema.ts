@@ -39,6 +39,8 @@ export const SliceSchema = z.strictObject({
   headCommit: z.string().nullable().default(null),
   state: z.enum(["pending", "building", "gating", "passed", "merged", "stale"]).default("pending"),
   attempt: z.number().int().min(0).default(0),
+  /** Rounds granted beyond maxRounds: one each time a maxRounds block is answered. */
+  extraRounds: z.number().int().min(0).default(0),
   gate: z
     .strictObject({
       verdict: z.enum(["pass", "fail"]),

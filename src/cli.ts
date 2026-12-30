@@ -9,8 +9,13 @@ import { approveCommand } from "./commands/approve.js";
 import { cancelCommand } from "./commands/cancel.js";
 import { gateCommand } from "./commands/gate.js";
 import { hookCommand } from "./commands/hook.js";
+import { nextCommand } from "./commands/next.js";
 import { prepareCommand } from "./commands/prepare.js";
 import { reviseCommand } from "./commands/revise.js";
+import { runnerStartCommand } from "./commands/runner-start.js";
+import { runnerStopCommand } from "./commands/runner-stop.js";
+import { sliceDoneCommand } from "./commands/slice-done.js";
+import { startCommand } from "./commands/start.js";
 import { statusCommand } from "./commands/status.js";
 import { submitCommand } from "./commands/submit.js";
 
@@ -38,10 +43,15 @@ export const commands: Record<string, Command> = {
   prepare: prepareCommand,
   gate: gateCommand,
   hook: hookCommand,
+  next: nextCommand,
+  start: startCommand,
+  "slice-done": sliceDoneCommand,
+  "runner-start": runnerStartCommand,
+  "runner-stop": runnerStopCommand,
 };
 
 export function usageText(): string {
-  const lines = Object.entries(commands).map(([name, c]) => `  vost ${name.padEnd(8)} ${c.usage}`);
+  const lines = Object.entries(commands).map(([name, c]) => `  vost ${name.padEnd(13)} ${c.usage}`);
   return [
     "Usage: vost <command> [options]",
     "",

@@ -17,7 +17,7 @@ VOST_ARG
 Report that result to the user in one or two sentences: which document was approved, the new job state, and the SHA-256 shown. Then continue by state:
 
 - **`plan`** (the design was approved): go straight on to the plan. Invoke the `vost:writing-plans` skill for this job. The job folder is the one printed above; `design.md` there is the approved spec, and `plan.md` goes next to it. When the plan is written and `vost submit <id>` has succeeded, ask the user to run `/vost:approve <id>`.
-- **`queued`** (the plan was approved): say that the job is queued and that nothing in the project has changed. Nothing runs yet; the run command arrives in a later release. Do not start any implementation work.
+- **`queued`** (the plan was approved): say that the job is queued, then continue into the queue: invoke the `vost:run` skill. If it reports that another session already holds the runner lock, that session picks the job up; say so and stop. Do not start any implementation work yourself.
 - **Any other state**: only report the result.
 
 Do not run `vost approve` yourself and do not try to approve anything else. Approvals are the user's decision.
