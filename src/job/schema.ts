@@ -75,6 +75,10 @@ export const JobSchema = z.strictObject({
   pendingFixes: z.array(z.number().int().min(1)).default([]),
   slices: z.array(SliceSchema).default([]),
   costUsd: z.number().nullable().default(null),
+  /** Budget granted beyond maxCostUsdPerJob: one more limit each time a cost block is answered. */
+  costExtraUsd: z.number().min(0).default(0),
+  /** True while the job is blocked because it passed the cost limit. */
+  costBlocked: z.boolean().default(false),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

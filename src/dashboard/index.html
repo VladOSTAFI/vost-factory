@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vost dashboard</title>
+<style nonce="{{NONCE}}">
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5b6573; --line: #d8dde4;
+  --accent: #2457c5; --wait: #b45309; --wait-bg: #fff4e0; --block: #b42318; --block-bg: #fde8e6;
+  --pass: #137a3f; --fail: #b42318; --code: #eef0f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c; --panel: #1d2229; --text: #e6e9ee; --muted: #9aa5b4; --line: #323a45;
+    --accent: #7aa2f7; --wait: #f5b861; --wait-bg: #3a2c12; --block: #ff8a80; --block-bg: #3d1a17;
+    --pass: #6fd08c; --fail: #ff8a80; --code: #11141a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { margin: 0; font-size: 16px; }
+header .status { margin-left: auto; color: var(--muted); font-size: 12px; }
+header .status.bad { color: var(--block); }
+#board { display: grid; grid-template-columns: repeat(7, minmax(160px, 1fr)); gap: 10px; padding: 14px 20px; overflow-x: auto; align-items: start; }
+.col { background: var(--code); border-radius: 8px; padding: 8px; min-height: 120px; }
+.col h2 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: flex; justify-content: space-between; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; cursor: pointer; }
+.card:hover, .card:focus-visible, .card.open { border-color: var(--accent); outline: none; }
+.card h3 { margin: 0 0 4px; font-size: 13px; overflow-wrap: anywhere; }
+.card p { margin: 2px 0; }
+.card.attn-waiting { border-color: var(--wait); background: var(--wait-bg); box-shadow: 0 0 0 2px var(--wait); }
+.card.attn-blocked { border-color: var(--block); background: var(--block-bg); box-shadow: 0 0 0 2px var(--block); }
+.card.cancelled { opacity: .6; }
+.meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.flag { font-weight: 600; font-size: 12px; }
+.attn-waiting .flag { color: var(--wait); }
+.attn-blocked .flag { color: var(--block); }
+.slices { list-style: none; margin: 6px 0; padding: 0; font-size: 12px; }
+.slices li { margin: 2px 0; overflow-wrap: anywhere; }
+.slice .n { display: inline-block; min-width: 1.4em; font-weight: 600; }
+.chip { border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.chip.g-pass { color: var(--pass); border-color: var(--pass); }
+.chip.g-fail { color: var(--fail); border-color: var(--fail); }
+a { color: var(--accent); }
+#details { margin: 0 20px 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+#details[hidden] { display: none; }
+#details h2 { margin: 0 0 8px; font-size: 16px; }
+#details details { border-top: 1px solid var(--line); padding: 6px 0; }
+#details summary { cursor: pointer; font-weight: 600; }
+#details .body { max-width: 100ch; overflow-wrap: anywhere; }
+pre, code { background: var(--code); border-radius: 4px; }
+pre { padding: 8px; overflow: auto; max-height: 420px; font-size: 12px; }
+code { padding: 0 3px; }
+pre code { padding: 0; }
+table.history { border-collapse: collapse; font-size: 12px; }
+table.history th, table.history td { text-align: left; padding: 2px 12px 2px 0; }
+.empty { color: var(--muted); padding: 24px 20px; }
+button { font: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <h1>vost <span id="project"></span></h1>
+  <span class="status" id="status">loading</span>
+</header>
+<main>
+  <div id="empty" class="empty" hidden>No jobs yet. Start one with /vost:new.</div>
+  <div id="board"></div>
+  <section id="details" hidden>
+    <h2 id="details-title"></h2>
+    <div id="details-body"></div>
+    <p><button id="close" type="button">Close</button></p>
+  </section>
+</main>
+<script nonce="{{NONCE}}">
+"use strict";
+(function () {
+  var board = document.getElementById("board");
+  var statusEl = document.getElementById("status");
+  var detailsEl = document.getElementById("details");
+  var openId = null;
+  var openState = {};
+
+  function get(url) {
+    return fetch(url, { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  }
+
+  function render(data) {
+    document.getElementById("project").textContent = data.project;
+    document.title = data.project + " - vost";
+    var cols = data.columns.map(function (name) {
+      var mine = data.jobs.filter(function (j) { return j.column === name; });
+      var attn = mine.filter(function (j) { return j.attention; }).length;
+      var h = document.createElement("h2");
+      var label = document.createElement("span");
+      label.textContent = name;
+      var count = document.createElement("span");
+      count.textContent = mine.length + (attn ? " (" + attn + " need you)" : "");
+      h.appendChild(label);
+      h.appendChild(count);
+      var col = document.createElement("section");
+      col.className = "col";
+      col.appendChild(h);
+      var holder = document.createElement("div");
+      // card HTML is built and escaped by the server
+      holder.innerHTML = mine.map(function (j) { return j.html; }).join("");
+      while (holder.firstChild) col.appendChild(holder.firstChild);
+      return col;
+    });
+    board.replaceChildren.apply(board, cols);
+    document.getElementById("empty").hidden = data.jobs.length > 0;
+    if (openId) {
+      var c = board.querySelector('[data-id="' + openId + '"]');
+      if (c) c.classList.add("open");
+    }
+  }
+
+  function renderDetails(d) {
+    document.getElementById("details-title").textContent = d.title + " (" + d.id + ", " + d.state + ")";
+    var body = document.getElementById("details-body");
+    var wrap = document.createElement("div");
+    var html = d.sections.map(function (s, i) {
+      var key = d.id + ":" + s.title;
+      var open = Object.prototype.hasOwnProperty.call(openState, key) ? openState[key] : i < 2;
+      return '<details' + (open ? " open" : "") + "><summary></summary><div class=\"body\">" + s.html + "</div></details>";
+    }).join("");
+    wrap.innerHTML = html;
+    var sums = wrap.querySelectorAll("summary");
+    d.sections.forEach(function (s, i) { sums[i].textContent = s.title; });
+    wrap.querySelectorAll("details").forEach(function (el, i) {
+      var key = d.id + ":" + d.sections[i].title;
+      el.addEventListener("toggle", function () { openState[key] = el.open; });
+    });
+    body.replaceChildren(wrap);
+    detailsEl.hidden = false;
+  }
+
+  function refresh() {
+    get("/api/jobs").then(function (data) {
+      statusEl.textContent = "updated " + new Date().toLocaleTimeString();
+      statusEl.className = "status";
+      render(data);
+      if (openId) return get("/api/jobs/" + encodeURIComponent(openId)).then(renderDetails).catch(function () {});
+    }).catch(function () {
+      statusEl.textContent = "disconnected, retrying";
+      statusEl.className = "status bad";
+    });
+  }
+
+  function show(id) {
+    openId = id;
+    var prev = board.querySelector(".card.open");
+    if (prev) prev.classList.remove("open");
+    var c = board.querySelector('[data-id="' + id + '"]');
+    if (c) c.classList.add("open");
+    get("/api/jobs/" + encodeURIComponent(id)).then(function (d) { renderDetails(d); detailsEl.scrollIntoView({ block: "nearest" }); }).catch(function () {});
+  }
+
+  board.addEventListener("click", function (e) {
+    if (e.target.closest("a")) return;
+    var card = e.target.closest(".card");
+    if (card) show(card.getAttribute("data-id"));
+  });
+  board.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter") return;
+    var card = e.target.closest(".card");
+    if (card) show(card.getAttribute("data-id"));
+  });
+  document.getElementById("close").addEventListener("click", function () {
+    openId = null;
+    detailsEl.hidden = true;
+    var prev = board.querySelector(".card.open");
+    if (prev) prev.classList.remove("open");
+  });
+
+  refresh();
+  setInterval(refresh, 3000);
+})();
+</script>
+</body>
+</html>

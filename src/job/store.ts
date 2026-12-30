@@ -53,7 +53,7 @@ function parseJob(text: string, file: string): Job {
   return r.data;
 }
 
-async function readJob(project: Project, id: string): Promise<Job> {
+export async function readJob(project: Project, id: string): Promise<Job> {
   const file = jobFile(project, id);
   let text: string;
   try {

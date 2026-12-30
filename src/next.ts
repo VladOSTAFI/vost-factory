@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Config } from "./config.js";
+import { costLimit, overBudget } from "./cost.js";
 import type { Job, Slice } from "./job/schema.js";
 import { jobDir } from "./job/store.js";
 import type { Project } from "./paths.js";
@@ -28,6 +29,8 @@ export type NextEnv = {
   reviewsDone?: Record<string, string[]>;
   /** Per job: a restack that stopped on a conflict and waits for an agent. */
   conflicts?: Record<string, RestackMarker>;
+  /** Per job: the known cost in USD (null or missing: unknown, which never stops a job). */
+  costs?: Record<string, number | null>;
 };
 
 const HOLDS_SLOT = ["building", "reviewing", "publishing"];
@@ -204,6 +207,14 @@ export function nextActions(jobs: Job[], config: Config, running: string[], env:
   let slots = sorted.filter((j) => HOLDS_SLOT.includes(j.state) || (j.state === "queued" && inFlight.has(`start:${j.id}`))).length;
   const out: Action[] = [];
   for (const job of sorted) {
+    if (HOLDS_SLOT.includes(job.state) || job.state === "queued") {
+      const cost = env.costs?.[job.id] ?? null;
+      if (overBudget(config.maxCostUsdPerJob, job, cost)) {
+        const limit = costLimit(config.maxCostUsdPerJob, job)!;
+        out.push({ key: `wait:${job.id}`, jobId: job.id, kind: "waiting", reason: `cost $${cost!.toFixed(2)} passed the limit of $${limit.toFixed(2)}` });
+        continue;
+      }
+    }
     if (job.state === "queued") {
       const key = `start:${job.id}`;
       if (inFlight.has(key)) continue;

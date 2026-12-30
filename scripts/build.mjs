@@ -8,5 +8,6 @@ await build({
   format: "esm",
   target: "node22",
   legalComments: "none",
+  loader: { ".html": "text" },
   logLevel: "warning",
 });

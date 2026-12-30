@@ -1,6 +1,7 @@
 import { VostError, EXIT } from "./errors.js";
 import { run as realRun, type Runner } from "./exec.js";
 import plugin from "../.claude-plugin/plugin.json" with { type: "json" };
+import { dashboardCommand } from "./commands/dashboard.js";
 import { doctorCommand } from "./commands/doctor.js";
 import { initCommand } from "./commands/init.js";
 import { newCommand } from "./commands/new.js";
@@ -45,6 +46,7 @@ export const commands: Record<string, Command> = {
   answer: answerCommand,
   cancel: cancelCommand,
   status: statusCommand,
+  dashboard: dashboardCommand,
   prepare: prepareCommand,
   gate: gateCommand,
   hook: hookCommand,
