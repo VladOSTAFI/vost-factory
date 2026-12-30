@@ -3,7 +3,7 @@ name: approve
 description: Approve the design or plan that is waiting for you, or a protected file change. Only you can run this; the approval is recorded by the vost CLI, not by the model.
 disable-model-invocation: true
 argument-hint: "[job id | ticket | branch]"
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" approve *)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" approve *) Bash("${CLAUDE_PLUGIN_ROOT}/bin/vost" submit *)
 ---
 
 Result of the approval (recorded by the CLI before this message reached you):
@@ -14,6 +14,10 @@ $ARGUMENTS
 VOST_ARG
 ```
 
-Report that result to the user in one or two sentences: which document was approved, the new job state, and the SHA-256 shown. If the new state is `plan`, say the next step is writing `plan.md`; if it is `queued`, say the job is in the queue.
+Report that result to the user in one or two sentences: which document was approved, the new job state, and the SHA-256 shown. Then continue by state:
+
+- **`plan`** (the design was approved): go straight on to the plan. Invoke the `vost:writing-plans` skill for this job. The job folder is the one printed above; `design.md` there is the approved spec, and `plan.md` goes next to it. When the plan is written and `vost submit <id>` has succeeded, ask the user to run `/vost:approve <id>`.
+- **`queued`** (the plan was approved): say that the job is queued and that nothing in the project has changed. Nothing runs yet; the run command arrives in a later release. Do not start any implementation work.
+- **Any other state**: only report the result.
 
 Do not run `vost approve` yourself and do not try to approve anything else. Approvals are the user's decision.

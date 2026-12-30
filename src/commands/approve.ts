@@ -1,7 +1,7 @@
 import type { Command } from "../cli.js";
 import { refused } from "../errors.js";
 import { approveJob } from "../job/approvals.js";
-import { listJobs, resolveJob } from "../job/store.js";
+import { jobDir, listJobs, resolveJob } from "../job/store.js";
 import { findProject } from "../paths.js";
 import { refFrom, summary } from "./common.js";
 
@@ -29,6 +29,7 @@ export const approveCommand: Command = {
       ctx.out(`Approved the ${doc} of job ${job.id} (${job.title}).\n`);
       ctx.out(`${doc}.md sha256: ${sha256}\n`);
       ctx.out(`State is now ${job.state}.\n`);
+      ctx.out(`Job folder: ${jobDir(project, job.id)}\n`);
     }
     return 0;
   },

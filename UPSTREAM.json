@@ -1,0 +1,16 @@
+{
+  "name": "superpowers",
+  "repository": "https://github.com/obra/superpowers",
+  "version": "7.1.0",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "license": "MIT",
+  "skills": {
+    "brainstorming": { "changed": true, "notes": "design.md goes in the job folder and is not committed; visual companion removed; ends with vost submit and /vost:approve" },
+    "writing-plans": { "changed": true, "notes": "plan.md in the job folder; Slices section and vost-slices block; Depends on line; no execution-method choice; ends with vost submit and /vost:approve" },
+    "subagent-driven-development": { "changed": true, "notes": "one slice only; ledger and scratch files in the job folder (VOST_SDD_WORKSPACE); no worktree setup, whole-branch review or finishing step" },
+    "test-driven-development": { "changed": false, "notes": "superpowers: references replaced with vost:" },
+    "systematic-debugging": { "changed": false, "notes": "superpowers: references replaced with vost:" },
+    "verification-before-completion": { "changed": false },
+    "receiving-code-review": { "changed": false }
+  }
+}

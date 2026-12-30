@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const dir = join(import.meta.dirname, "..", "skills");
@@ -28,9 +28,75 @@ describe("skills", () => {
     }
   });
 
+  it("no skill pipes model-composed text through a heredoc: only the user's $ARGUMENTS goes through VOST_ARG", () => {
+    for (const { n, text } of skills) {
+      for (const m of text.matchAll(/<<-?\s*['"]?(\w+)['"]?/g)) {
+        expect(m[1], n).toBe("VOST_ARG");
+      }
+    }
+  });
+
   it("approve, revise, answer and cancel are user-only", () => {
     for (const n of ["approve", "revise", "answer", "cancel"]) {
       expect(userOnly(skills.find((s) => s.n === n)!.text), n).toBe(true);
     }
   });
+
+  it("no file under skills/ or agents/ contains \"superpowers:\"", () => {
+    for (const root of ["skills", "agents"]) {
+      for (const f of filesUnder(join(dir, "..", root))) {
+        expect(readFileSync(f, "utf8"), f).not.toContain("superpowers:");
+      }
+    }
+  });
+
+  it("every \"vost:<name>\" reference points to an existing skill or agent", () => {
+    const agentsDir = join(dir, "..", "agents");
+    const known = new Set([
+      ...skills.map((s) => s.n),
+      ...(existsSync(agentsDir) ? readdirSync(agentsDir).map((n) => n.replace(/\.md$/, "")) : []),
+    ]);
+    for (const root of ["skills", "agents"]) {
+      for (const f of filesUnder(join(dir, "..", root))) {
+        for (const m of readFileSync(f, "utf8").matchAll(/(?<![\w/.-])vost:([a-z][a-z-]*)/g)) {
+          expect(known.has(m[1]!), `${f}: vost:${m[1]}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("every relative link in a skill resolves", () => {
+    for (const f of filesUnder(dir).filter((p) => p.endsWith(".md"))) {
+      const text = readFileSync(f, "utf8").replace(/```[\s\S]*?```/g, "");
+      for (const m of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+        const target = m[1]!.split("#")[0]!;
+        if (target === "" || /^[a-z]+:/i.test(target)) continue;
+        expect(existsSync(resolve(dirname(f), target)), `${f}: ${m[1]}`).toBe(true);
+      }
+    }
+  });
+
+  it("the ported skills and the new skill exist", () => {
+    for (const n of [
+      "new",
+      "brainstorming",
+      "writing-plans",
+      "subagent-driven-development",
+      "test-driven-development",
+      "systematic-debugging",
+      "verification-before-completion",
+      "receiving-code-review",
+    ]) {
+      expect(existsSync(join(dir, n, "SKILL.md")), n).toBe(true);
+    }
+    expect(userOnly(skills.find((s) => s.n === "new")!.text)).toBe(true);
+  });
 });
+
+function filesUnder(root: string): string[] {
+  if (!existsSync(root)) return [];
+  return readdirSync(root).flatMap((n) => {
+    const p = join(root, n);
+    return statSync(p).isDirectory() ? filesUnder(p) : [p];
+  });
+}

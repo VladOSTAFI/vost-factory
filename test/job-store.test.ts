@@ -73,6 +73,7 @@ describe("job store", () => {
           title: "Serializer",
           branch: "feature/ENG-123-serializer",
           worktree: "../.worktrees-x/feature/ENG-123-serializer",
+          surfaces: [],
           parentCommit: null,
           headCommit: null,
           state: "pending",

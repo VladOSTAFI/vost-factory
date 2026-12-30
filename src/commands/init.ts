@@ -5,6 +5,7 @@ import { parseConfig } from "../config.js";
 import { detectChecks } from "../detect.js";
 import { refused, usageError } from "../errors.js";
 import { gitOut } from "../git.js";
+import { readFileArg } from "./common.js";
 import { findProject, type Project } from "../paths.js";
 
 async function detectBase(root: string): Promise<string> {
@@ -25,7 +26,7 @@ async function ensureExcluded(project: Project): Promise<void> {
 }
 
 export const initCommand: Command = {
-  usage: "--detect | --from -   detect check commands, or create .vost/config.json from JSON on stdin",
+  usage: "--detect | --from - | --from-file <path>   detect check commands, or create .vost/config.json from JSON",
   async run(args, ctx) {
     const project = await findProject(ctx.cwd);
 
@@ -36,11 +37,15 @@ export const initCommand: Command = {
     }
 
     const i = args.indexOf("--from");
-    if (i < 0 || args[i + 1] !== "-") throw usageError("usage: vost init --detect | vost init --from - (JSON on stdin)");
+    const fi = args.indexOf("--from-file");
+    const from = fi >= 0 ? args[fi + 1] : undefined;
+    if ((i < 0 || args[i + 1] !== "-") && !from) {
+      throw usageError("usage: vost init --detect | vost init --from - (JSON on stdin) | vost init --from-file <path>");
+    }
 
     let raw: unknown;
     try {
-      raw = JSON.parse(await ctx.stdin());
+      raw = JSON.parse(from ? await readFileArg(from, "the config") : await ctx.stdin());
     } catch (e) {
       throw usageError(`stdin is not valid JSON: ${(e as Error).message}`);
     }

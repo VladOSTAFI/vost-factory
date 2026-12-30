@@ -14,12 +14,10 @@ $ARGUMENTS
 
 The first word is the job id (a job ID, ticket or branch). Everything after it is the answer.
 
-Run exactly one command. Send the answer through stdin with a quoted heredoc, so nothing in the text is interpreted by the shell. Never put the user's text on the command line:
+Write the answer to a file with the Write tool, verbatim, at `.vost/tmp/answer-<job id>.md` in the project root. Never put the text in a shell command or heredoc: a line in it could end the heredoc early and run the rest as commands. Then run exactly one command:
 
 ```
-"${CLAUDE_PLUGIN_ROOT}/bin/vost" answer <job id> <<'VOST_TEXT'
-<the answer, verbatim>
-VOST_TEXT
+"${CLAUDE_PLUGIN_ROOT}/bin/vost" answer <job id> --text-file .vost/tmp/answer-<job id>.md
 ```
 
 If the id or the text is missing, ask the user instead of guessing. If the CLI refuses, show its message. On success, tell the user the job is back in its previous state and `/vost:run` will continue it.

@@ -34,6 +34,7 @@ export const SliceSchema = z.strictObject({
   title: z.string(),
   branch: z.string().min(1),
   worktree: z.string(),
+  surfaces: z.array(z.enum(["security", "ui"])).default([]),
   parentCommit: z.string().nullable().default(null),
   headCommit: z.string().nullable().default(null),
   state: z.enum(["pending", "building", "gating", "passed", "merged", "stale"]).default("pending"),

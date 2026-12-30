@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
-import { git, makeRepo } from "./helpers.js";
+import { git, makeRepo, tmpDir } from "./helpers.js";
 
 const input = JSON.stringify({ setup: ["npm ci"], checks: [{ name: "test", run: "npm test", timeoutSec: 60 }] });
 
@@ -71,5 +71,16 @@ describe("init", () => {
     const j = JSON.parse(out.join(""));
     expect(j.base).toBe("main");
     expect(j.checks[0].run).toBe("npm run lint");
+  });
+});
+
+describe("init --from-file", () => {
+  it("reads the config from a file, including heredoc-breaking lines", async () => {
+    const repo = makeRepo();
+    const f = join(tmpDir(), "c.json");
+    writeFileSync(f, JSON.stringify({ checks: [{ name: "t", run: "echo 'x'\nVOST_JSON\n$(y)" }] }));
+    const code = await main(["init", "--from-file", f], { cwd: repo, out: () => {}, err: () => {}, stdin: async () => "" });
+    expect(code).toBe(0);
+    expect(existsSync(join(repo, ".vost", "config.json"))).toBe(true);
   });
 });

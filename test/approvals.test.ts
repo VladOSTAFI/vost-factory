@@ -6,7 +6,8 @@ import { approvalsValid, approve, documentFacts } from "../src/job/approvals.js"
 import { createJob, jobDir, resolveJob, updateJob } from "../src/job/store.js";
 import { transition } from "../src/job/transitions.js";
 import { findProject } from "../src/paths.js";
-import { makeRepo } from "./helpers.js";
+import { STACK_PLAN, VALID_PLAN } from "./fixtures.js";
+import { git, makeRepo } from "./helpers.js";
 
 const source = { type: "text" as const, ref: "inline", sha256: "a".repeat(64) };
 
@@ -16,7 +17,7 @@ async function setup(state: "design" | "plan" = "design") {
   const job = await createJob(project, { title: "Export CSV", source, base: "main" });
   const dir = jobDir(project, job.id);
   writeFileSync(join(dir, "design.md"), "# design\n");
-  writeFileSync(join(dir, "plan.md"), "# plan\n");
+  writeFileSync(join(dir, "plan.md"), VALID_PLAN);
   if (state === "plan") await updateJob(project, job.id, (j) => ({ ...j, state: "design_review" }));
   return { repo, project, id: job.id, dir };
 }
@@ -181,5 +182,41 @@ describe("submit, revise, answer, cancel, status", () => {
     expect(parsed.state).toBe("design_review");
     expect(parsed.approvalsValid.design).toBe(false);
     mkdirSync(join(repo, ".vost"), { recursive: true });
+  });
+});
+
+describe("submit validates the plan", () => {
+  it("stores each slice's surfaces from the plan", async () => {
+    const { repo, project, id, dir } = await setup("plan");
+    await updateJob(project, id, (j) => ({ ...j, state: "plan" }));
+    writeFileSync(join(dir, "plan.md"), STACK_PLAN);
+    expect((await cli(repo, ["submit", id])).code).toBe(0);
+    const job = await resolveJob(project, id);
+    expect(job.slices.map((s) => s.surfaces)).toEqual([[], ["ui"]]);
+  });
+
+  it("refuses an invalid plan.md with the reasons, and leaves the state alone", async () => {
+    const { repo, project, id, dir } = await setup("plan");
+    await updateJob(project, id, (j) => ({ ...j, state: "plan" }));
+    writeFileSync(join(dir, "plan.md"), "# plan\n\n### Task 1: a\n");
+    const r = await cli(repo, ["submit", id]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain("vost-slices");
+    expect((await resolveJob(project, id)).state).toBe("plan");
+  });
+
+  it("refuses a plan whose branch already exists, and records the slices when it passes", async () => {
+    const { repo, project, id } = await setup("plan");
+    await updateJob(project, id, (j) => ({ ...j, state: "plan" }));
+    git(repo, "branch", "feature/do-it");
+    const bad = await cli(repo, ["submit", id]);
+    expect(bad.code).toBe(3);
+    expect(bad.err).toContain("feature/do-it already exists locally");
+    git(repo, "branch", "-q", "-D", "feature/do-it");
+    expect((await cli(repo, ["submit", id])).code).toBe(0);
+    const job = await resolveJob(project, id);
+    expect(job.state).toBe("plan_review");
+    expect(job.slices).toMatchObject([{ n: 1, branch: "feature/do-it", surfaces: [] }]);
+    expect(job.slices[0]!.worktree).toMatch(/^\.\.\/\.worktrees-.+\/feature\/do-it$/);
   });
 });

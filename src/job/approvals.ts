@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { refused } from "../errors.js";
+import { parsePlan } from "../plan/parse.js";
 import type { Project } from "../paths.js";
 import type { Job } from "./schema.js";
 import { jobDir, resolveJob, updateJob } from "./store.js";
@@ -24,8 +25,7 @@ export async function documentFacts(project: Project, job: Job): Promise<Facts &
   const designSha = await sha256File(docPath(project, job, "design"));
   const planSha = await sha256File(docPath(project, job, "plan"));
   const plan = await readFile(docPath(project, job, "plan"), "utf8").catch(() => "");
-  // Full slice/task validation arrives with the plan parser; here a plan must exist and not be empty.
-  return { designSha, planSha, planValid: plan.trim().length > 0 };
+  return { designSha, planSha, planValid: plan.trim().length > 0 && !Array.isArray(parsePlan(plan)) };
 }
 
 /**

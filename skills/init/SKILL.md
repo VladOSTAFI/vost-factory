@@ -16,13 +16,13 @@ Steps:
 
 1. Show the user the detected `setup` commands and `checks` (name, command, timeout) in a short table, plus the detected `base` branch. If `checks` is empty, say nothing was detected and ask which commands verify the project (types, lint, tests, build).
 2. Ask the user to confirm or edit them. Check names must be unique, and there must be at least one check. Do not invent commands the user has not confirmed.
-3. Once confirmed, create the config by sending the final JSON on stdin. Use a quoted heredoc so nothing in the text is interpreted by the shell:
+3. Once confirmed, write the final JSON to `.vost/tmp/init.json` in the project root with the Write tool, then create the config from that file. Never put the JSON in a shell command or heredoc: the commands in it are text a line of which could end a heredoc early. Delete the file afterwards (`rm .vost/tmp/init.json`).
 
    ```
-   "${CLAUDE_PLUGIN_ROOT}/bin/vost" init --from - <<'VOST_JSON'
-   {"base": "main", "setup": ["..."], "checks": [{"name": "test", "run": "...", "timeoutSec": 900}]}
-   VOST_JSON
+   "${CLAUDE_PLUGIN_ROOT}/bin/vost" init --from-file .vost/tmp/init.json
    ```
+
+   The file looks like `{"base": "main", "setup": ["..."], "checks": [{"name": "test", "run": "...", "timeoutSec": 900}]}`.
 
    Other optional keys: `remote`, `concurrency`, `maxRounds`, `protectedPaths`, `reviewers`.
 4. If the CLI exits with an error, show its message and fix the input. Never edit `.vost/config.json` by hand and never overwrite an existing one; if it already exists, tell the user to edit it themselves.

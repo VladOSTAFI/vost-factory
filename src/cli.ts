@@ -3,6 +3,7 @@ import { run as realRun, type Runner } from "./exec.js";
 import plugin from "../.claude-plugin/plugin.json" with { type: "json" };
 import { doctorCommand } from "./commands/doctor.js";
 import { initCommand } from "./commands/init.js";
+import { newCommand } from "./commands/new.js";
 import { answerCommand } from "./commands/answer.js";
 import { approveCommand } from "./commands/approve.js";
 import { cancelCommand } from "./commands/cancel.js";
@@ -25,6 +26,7 @@ export type Command = { usage: string; run(args: string[], ctx: Ctx): Promise<nu
 export const commands: Record<string, Command> = {
   init: initCommand,
   doctor: doctorCommand,
+  new: newCommand,
   submit: submitCommand,
   approve: approveCommand,
   revise: reviseCommand,

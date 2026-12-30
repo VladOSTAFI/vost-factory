@@ -5,3 +5,4 @@ node_modules/
 coverage/
 .vost/
 .worktrees/
+evals/results/
