@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Dashboard redesign, using the Covecta design-system tokens (light and dark): a board of cards with the state in plain words, a progress bar per slice, and what waits for you. A "Needs you" filter shows only jobs that wait for you.
+- Job details open in a right sidebar: what the job waits for, with the `/vost:*` commands to copy; an overview; each slice with its gate result, branch and PR; and the job's files in tabs. Esc or the close button returns to the board. The open job is kept in the URL, so links and Back work.
+- The refresh keeps scroll position, focus and the selected tab, and redraws the sidebar only when the job changed.
+- A logo (stacked commits, in indigo), in the dashboard's top bar, as its tab icon, in the README and in `assets/`.
+
 ## 1.1.0
 
 - Projects with several applications: a check can set `cwd` (the folder it runs in, relative to the repository root) and `paths` (globs). The gate runs a check with `paths` only when the slice changed a matching file, and reports it as `skipped` otherwise; skipped checks count as passed. The baseline still runs every check. A missing `cwd` is an environment problem, and both fields must stay inside the repository.

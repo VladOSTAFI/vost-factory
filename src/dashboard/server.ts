@@ -9,7 +9,7 @@ import { JOB_ID, type Job } from "../job/schema.js";
 import { jobDir, readJob } from "../job/store.js";
 import type { Project } from "../paths.js";
 import indexHtml from "./index.html";
-import { attentionOf, COLUMNS, columnOf, elapsedOf, escapeHtml, formatCost, renderCard, renderLog, renderMarkdown } from "./render.js";
+import { attentionOf, COLUMNS, columnOf, elapsedOf, escapeHtml, formatCost, renderCard, renderLog, renderMarkdown, nextCommands, shortWait, sliceStep, sourceText, STATE_LABEL, toneOf } from "./render.js";
 
 export type DashboardOpts = {
   /** 0 picks any free port; by default a port derived from the project path, or the next free one. */
@@ -99,16 +99,36 @@ async function details(project: Project, job: Job, now: Date) {
     const rows = events.split("\n").flatMap((l) => {
       try {
         const e = JSON.parse(l) as { at?: unknown; from?: unknown; to?: unknown };
-        return [`<tr><td>${escapeHtml(String(e.at))}</td><td>${escapeHtml(String(e.from ?? "-"))}</td><td>${escapeHtml(String(e.to))}</td></tr>`];
+        const label = (v: unknown) => escapeHtml(typeof v === "string" && Object.hasOwn(STATE_LABEL, v) ? STATE_LABEL[v as Job["state"]] : String(v ?? "-"));
+        return [`<tr><td class="when">${escapeHtml(String(e.at))}</td><td>${label(e.from)}</td><td>${label(e.to)}</td></tr>`];
       } catch {
         return [];
       }
     });
-    sections.push({ title: "History", html: `<table class="history"><thead><tr><th>when</th><th>from</th><th>to</th></tr></thead><tbody>${rows.join("")}</tbody></table>` });
+    sections.push({ title: "History", html: `<table class="history"><thead><tr><th>When</th><th>From</th><th>To</th></tr></thead><tbody>${rows.join("")}</tbody></table>` });
   }
   return {
     ...summary(job, now),
-    slices: job.slices.map((s) => ({ n: s.n, title: s.title, state: s.state, branch: s.branch, gate: s.gate?.verdict ?? null, pr: s.pr?.url ?? null })),
+    stateLabel: STATE_LABEL[job.state],
+    shortWait: shortWait(job) || null,
+    commands: nextCommands(job),
+    resumeLabel: job.resumeState ? STATE_LABEL[job.resumeState] : null,
+    tone: toneOf(job),
+    source: sourceText(job),
+    base: job.base,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    slices: [...job.slices].sort((a, b) => a.n - b.n).map((s) => ({
+      n: s.n,
+      title: s.title,
+      state: s.state,
+      step: sliceStep(s),
+      branch: s.branch,
+      attempt: s.attempt,
+      gate: s.gate?.verdict ?? null,
+      pr: s.pr && /^https?:\/\//i.test(s.pr.url) ? s.pr.url : null,
+      prNumber: s.pr?.number ?? null,
+    })),
     sections,
   };
 }

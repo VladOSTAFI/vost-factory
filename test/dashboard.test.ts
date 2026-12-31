@@ -3,7 +3,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startDashboard, type Dashboard } from "../src/dashboard/server.js";
-import { columnOf, renderCard, renderMarkdown } from "../src/dashboard/render.js";
+import { columnOf, nextCommands, renderCard, renderMarkdown, shortWait, sliceStep, toneOf } from "../src/dashboard/render.js";
 import { jobDir, updateJob } from "../src/job/store.js";
 import { cleanupAfterEach, makeProject } from "./factory.js";
 
@@ -157,6 +157,50 @@ describe("render", () => {
     expect(renderCard(blocked, new Date())).toContain("attn-blocked");
     expect(columnOf(blocked)).toBe("Review");
     expect(columnOf({ state: "cancelled", resumeState: null })).toBe("Done");
+  });
+});
+
+describe("dashboard cards and details", () => {
+  it("names the state in plain words, shows slice progress and what waits for the user", async () => {
+    const { job } = await makeProject();
+    const [a, b] = job.slices;
+    const progressed = { ...job, slices: [{ ...a!, state: "passed" as const }, { ...b!, state: "building" as const, gate: { verdict: "fail" as const, commit: "c", parent: "p", configSha256: "x" } }] };
+    const card = renderCard(progressed, new Date());
+    expect(card).toContain("Building");
+    expect(card).toContain('aria-label="1 of 2 slices passed"');
+    expect(card).toContain("seg-done");
+    expect(card).toContain("seg-failed");
+    expect(sliceStep({ ...a!, state: "stale" })).toBe("stale");
+    expect(sliceStep({ ...a!, state: "gating", gate: null })).toBe("active");
+    const review = { ...job, state: "plan_review" as const };
+    expect(renderCard(review, new Date())).toContain("Approve or revise the plan");
+    expect(toneOf(review)).toBe("warning");
+    expect(toneOf({ ...job, state: "blocked" })).toBe("error");
+    expect(shortWait(job)).toBe("");
+  });
+
+  it("offers the commands that move a waiting job on", async () => {
+    const { job } = await makeProject();
+    expect(nextCommands({ ...job, state: "design_review" }).map((c) => c.command)).toEqual([`/vost:approve ${job.id}`, `/vost:revise ${job.id} <what to change>`]);
+    expect(nextCommands({ ...job, state: "blocked" }).map((c) => c.label)).toEqual(["Answer"]);
+    expect(nextCommands({ ...job, state: "blocked", approvalBlocked: true }).map((c) => c.label)).toEqual(["Approve", "Send back"]);
+    expect(nextCommands({ ...job, state: "pr_review" })[0]!.command).toBe(`/vost:feedback ${job.id} <what to change>`);
+    expect(nextCommands(job)).toEqual([]);
+  });
+
+  it("the detail payload carries labels, commands, slice steps and readable history states", async () => {
+    const { project, job } = await makeProject();
+    await updateJob(project, job.id, (j) => ({ ...j, state: "design_review" }));
+    writeFileSync(join(jobDir(project, job.id), "events.jsonl"), `${JSON.stringify({ at: "t", from: "design", to: "design_review" })}\n${JSON.stringify({ at: "t", from: "toString", to: "x" })}\n`);
+    const d = await serve(project);
+    const detail = JSON.parse((await raw(d.port, `/api/jobs/${job.id}`)).body);
+    expect(detail.stateLabel).toBe("Design ready");
+    expect(detail.tone).toBe("warning");
+    expect(detail.commands[0].command).toBe(`/vost:approve ${job.id}`);
+    expect(detail.slices.map((s: { step: string }) => s.step)).toEqual(["pending", "pending"]);
+    const history = detail.sections.find((s: { title: string }) => s.title === "History").html;
+    expect(history).toContain("Writing design");
+    expect(history).toContain("toString");
   });
 });
 

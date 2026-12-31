@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="56" height="56" alt="vost logo">
+
 # vost-factory
 
 A personal software factory for Claude Code. You hand over a task with one command, approve a design and a plan, and get back a stack of draft pull requests that passed checks and review. A Claude Code session orchestrates; a deterministic TypeScript CLI (`vost`) owns all state, so an agent cannot skip an approval, a gate or a review.

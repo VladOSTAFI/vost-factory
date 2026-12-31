@@ -71,26 +71,108 @@ export type Attention = "waiting" | "blocked" | null;
 export const attentionOf = (job: Job): Attention => (job.state === "blocked" ? "blocked" : waitingFor(job) ? "waiting" : null);
 
 const safeUrl = (u: string) => /^https?:\/\//i.test(u);
-const link = (url: string, text: string) => (safeUrl(url) ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>` : escapeHtml(text));
 
-function sliceChip(s: Job["slices"][number]): string {
-  const gate = s.gate ? `gate ${s.gate.verdict}` : "no gate yet";
-  const pr = s.pr ? ` ${link(s.pr.url, `PR #${s.pr.number}`)}` : "";
-  return `<li class="slice s-${escapeHtml(s.state)}"><span class="n">${s.n}</span> ${escapeHtml(s.title)} <span class="chip">${escapeHtml(s.state)}</span> <span class="chip g-${s.gate?.verdict ?? "none"}">${gate}</span>${pr}</li>`;
+/** Plain-language names for job states, as the user reads them on a card. */
+export const STATE_LABEL: Record<Job["state"], string> = {
+  design: "Writing design",
+  design_review: "Design ready",
+  plan: "Writing plan",
+  plan_review: "Plan ready",
+  queued: "Queued",
+  building: "Building",
+  reviewing: "Final review",
+  publishing: "Opening PRs",
+  pr_review: "PRs open",
+  done: "Done",
+  blocked: "Blocked",
+  cancelled: "Cancelled",
+};
+
+/** Badge tone of a job state, named after the design system's badge types. */
+export type Tone = "default" | "brand" | "success" | "warning" | "error" | "info";
+export function toneOf(job: Job): Tone {
+  if (job.state === "blocked") return "error";
+  if (waitingFor(job)) return "warning";
+  if (job.state === "done") return "success";
+  if (job.state === "cancelled") return "default";
+  if (job.state === "pr_review") return "info";
+  return "brand";
+}
+
+/** Progress of one slice, for the segmented bar: done, failed gate, in progress, stale, not started. */
+export type SliceStep = "done" | "failed" | "active" | "stale" | "pending";
+export function sliceStep(s: Job["slices"][number]): SliceStep {
+  if (s.state === "merged" || s.state === "passed") return "done";
+  if (s.state === "stale") return "stale";
+  if (s.gate?.verdict === "fail") return "failed";
+  if (s.state === "building" || s.state === "gating") return "active";
+  return "pending";
+}
+
+const STEP_LABEL: Record<SliceStep, string> = { done: "passed", failed: "gate failed", active: "in progress", stale: "needs restack", pending: "not started" };
+
+function sliceBar(slices: Job["slices"]): string {
+  if (slices.length === 0) return "";
+  const steps = [...slices].sort((a, b) => a.n - b.n).map(sliceStep);
+  const done = steps.filter((x) => x === "done").length;
+  const label = `${done} of ${slices.length} slice${slices.length === 1 ? "" : "s"} passed`;
+  const segs = steps.map((x, i) => `<span class="seg seg-${x}" title="Slice ${i + 1}: ${STEP_LABEL[x]}"></span>`).join("");
+  return `<div class="progress"><div class="bar" role="img" aria-label="${label}">${segs}</div><span class="progress-label">${label}</span></div>`;
+}
+
+/** What the user has to do, in a few words for a card. Empty when nothing waits for them. */
+export function shortWait(job: Job): string {
+  switch (job.state) {
+    case "design_review":
+      return "Approve or revise the design";
+    case "plan_review":
+      return "Approve or revise the plan";
+    case "blocked":
+      return job.approvalBlocked ? "Approve the changed document again" : "Answer the question";
+    case "pr_review":
+      return "Review the pull requests";
+    default:
+      return "";
+  }
+}
+
+/** The commands that move a job on from where it waits, to copy into Claude Code. */
+export function nextCommands(job: Job): { label: string; command: string }[] {
+  const approve = { label: "Approve", command: `/vost:approve ${job.id}` };
+  const revise = { label: "Send back", command: `/vost:revise ${job.id} <what to change>` };
+  switch (job.state) {
+    case "design_review":
+    case "plan_review":
+      return [approve, revise];
+    case "blocked":
+      return job.approvalBlocked ? [approve, revise] : [{ label: "Answer", command: `/vost:answer ${job.id} <your answer>` }];
+    case "pr_review":
+      return [{ label: "Ask for changes", command: `/vost:feedback ${job.id} <what to change>` }];
+    default:
+      return [];
+  }
 }
 
 export function renderCard(job: Job, now: Date): string {
   const attn = attentionOf(job);
-  const wait = waitingFor(job);
-  const source = job.source.ticket ? `${job.source.ticket} (${job.source.type})` : `${job.source.type}: ${job.source.ref}`;
+  const prs = job.slices.filter((s) => s.pr && safeUrl(s.pr.url)).length;
+  const flag = attn === "blocked"
+    ? `<p class="flag"><span class="badge solid-error">Needs your answer</span></p>`
+    : attn === "waiting"
+      ? `<p class="flag"><span class="badge solid-warning">Needs you</span><span class="flag-text">${escapeHtml(shortWait(job))}</span></p>`
+      : "";
+  const state = `<span class="badge tone-${toneOf(job)}"><span class="dot"></span>${escapeHtml(STATE_LABEL[job.state])}</span>`;
   return [
-    `<article class="card${attn ? ` attn-${attn}` : ""}${job.state === "cancelled" ? " cancelled" : ""}" data-id="${escapeHtml(job.id)}" tabindex="0">`,
+    `<article class="card${attn ? ` attn-${attn}` : ""}${job.state === "cancelled" ? " cancelled" : ""}" data-id="${escapeHtml(job.id)}" tabindex="0" role="button" aria-label="${escapeHtml(job.title)}, ${escapeHtml(STATE_LABEL[job.state])}">`,
+    `<div class="card-top">${state}<span class="id">${escapeHtml(job.id.replace(/-.*/, ""))}</span></div>`,
     `<h3>${escapeHtml(job.title)}</h3>`,
-    `<p class="meta">${escapeHtml(job.id)} · ${escapeHtml(job.state)}${job.resumeState ? ` (was ${escapeHtml(job.resumeState)})` : ""}</p>`,
-    `<p class="meta">source: ${escapeHtml(source)}</p>`,
-    attn ? `<p class="flag">${attn === "blocked" ? "blocked: needs your answer" : `waiting for you: ${escapeHtml(wait)}`}</p>` : "",
-    job.slices.length ? `<ul class="slices">${job.slices.map(sliceChip).join("")}</ul>` : "",
-    `<p class="meta">round ${job.round} · elapsed ${elapsedOf(job, now)} · cost <span class="cost">${formatCost(job.costUsd)}</span></p>`,
-    `</article>`,
+    flag,
+    sliceBar(job.slices),
+    `<dl class="facts"><div><dt>Time</dt><dd>${elapsedOf(job, now)}</dd></div><div><dt>Cost</dt><dd><span class="cost">${formatCost(job.costUsd)}</span></dd></div>`,
+    job.round > 0 ? `<div><dt>Round</dt><dd>${job.round}</dd></div>` : "",
+    prs ? `<div><dt>PRs</dt><dd>${prs}</dd></div>` : "",
+    `</dl></article>`,
   ].join("");
 }
+
+export const sourceText = (job: Job): string => (job.source.ticket ? `${job.source.ticket} (${job.source.type})` : job.source.type === "text" ? "typed request" : `${job.source.type}: ${job.source.ref}`);
