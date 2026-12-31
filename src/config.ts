@@ -1,14 +1,24 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { blocked, refused, usageError } from "./errors.js";
 import type { Project } from "./paths.js";
+
+/** A path inside the repository: relative, with no `..` segment, so a check can never leave the worktree. */
+const insideRepo = (p: string) => !isAbsolute(p) && !p.startsWith("~") && !p.split(/[\\/]/).includes("..");
 
 const CheckSchema = z.strictObject({
   name: z.string().min(1),
   run: z.string().min(1),
   timeoutSec: z.number().int().positive().default(900),
+  /** Directory the command starts in, relative to the repository root; default the root. */
+  cwd: z.string().min(1).refine(insideRepo, "must be a relative path inside the repository (no .., not absolute)").optional(),
+  /**
+   * Globs (relative to the repository root). When set, the gate runs the check only if the slice changed a
+   * matching file, and reports it as skipped otherwise. The baseline always runs every check.
+   */
+  paths: z.array(z.string().min(1).refine(insideRepo, "must be a relative glob inside the repository")).min(1, "must not be empty; leave paths out to always run the check").optional(),
 });
 
 export const ConfigSchema = z

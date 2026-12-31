@@ -2,7 +2,7 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import picomatch from "picomatch";
 import { git } from "./base.js";
-import { runChecks, type CheckResult } from "./checks.js";
+import { allPassed, runChecks, type CheckResult } from "./checks.js";
 import { loadConfig } from "./config.js";
 import { refused } from "./errors.js";
 import { gitOut } from "./git.js";
@@ -52,7 +52,8 @@ async function protectedChanges(worktree: string, parent: string, commit: string
 }
 
 /**
- * Runs every configured check in the slice's worktree. The config always comes from the main
+ * Runs the configured checks in the slice's worktree; a check with `paths` that match none of the files the
+ * slice changed is skipped. The config always comes from the main
  * checkout, so a branch cannot weaken its own checks. Logs: slices/<n>/gate-<k>.json and .log.
  */
 export async function gate(project: Project, job: Job, n: number): Promise<GateResult> {
@@ -102,7 +103,11 @@ export async function gate(project: Project, job: Job, n: number): Promise<GateR
     );
   }
 
-  const checks = await runChecks(config.checks, dir, logPath);
+  // a check with `paths` runs only when the slice itself (parent..commit) changed a matching file
+  // (when git cannot list them, every check runs)
+  const diff = await gitOut(dir, ["diff", "--no-renames", "--name-only", "-z", slice.parentCommit, commit]);
+  const changed = diff === null ? null : diff.split("\0").filter(Boolean);
+  const checks = await runChecks(config.checks, dir, logPath, changed);
   const environment = checks.filter((c) => c.outcome === "environment");
   if (environment.length > 0) {
     return finish(
@@ -120,6 +125,6 @@ export async function gate(project: Project, job: Job, n: number): Promise<GateR
       "Make the checks read-only (or commit the generated files), discard the changes in the worktree, then answer with /vost:answer.",
     );
   }
-  const verdict = checks.every((c) => c.outcome === "pass") ? "pass" : "fail";
+  const verdict = allPassed(checks) ? "pass" : "fail";
   return finish({ ...base, verdict, checks, protectedChanges: [] }, null);
 }

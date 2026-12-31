@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runChecks } from "../src/checks.js";
+import { checkApplies, runChecks } from "../src/checks.js";
 import { isPidAlive } from "../src/lock.js";
 import { tmpDir } from "./helpers.js";
 
@@ -38,5 +38,32 @@ describe("runChecks", () => {
     const text = readFileSync(log, "utf8");
     expect(text).toContain("first-out");
     expect(text).toContain("second-out");
+  });
+
+  it("runs a check in its cwd, and a missing cwd is an environment problem", async () => {
+    const dir = tmpDir();
+    mkdirSync(join(dir, "apps", "web"), { recursive: true });
+    const r = await runChecks(
+      [
+        { ...check("here", 'test "$(basename "$PWD")" = web'), cwd: "apps/web" },
+        { ...check("gone", "true"), cwd: "apps/missing" },
+      ],
+      dir,
+      join(dir, "log"),
+    );
+    expect(r.map((c) => c.outcome)).toEqual(["pass", "environment"]);
+  });
+
+  it("skips a check whose paths match no changed file; null runs everything", async () => {
+    const dir = tmpDir();
+    const web = { ...check("web", "true"), paths: ["apps/web/**", "package.json"] };
+    const all = check("all", "true");
+    const r = await runChecks([web, all], dir, join(dir, "log"), ["apps/api/main.py"]);
+    expect(r.map((c) => c.outcome)).toEqual(["skipped", "pass"]);
+    expect(readFileSync(join(dir, "log"), "utf8")).toContain("web: skipped");
+    expect(checkApplies(web, ["package.json"])).toBe(true);
+    expect(checkApplies(web, ["apps/web/.env.example"])).toBe(true);
+    expect(checkApplies(web, null)).toBe(true);
+    expect(checkApplies(web, [])).toBe(false);
   });
 });

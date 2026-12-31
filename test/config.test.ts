@@ -29,6 +29,15 @@ describe("loadConfig", () => {
     await expect(loadConfig(p)).rejects.toThrow(/duplicate/i);
   });
 
+  it("accepts cwd and paths inside the repository and rejects ones that leave it", async () => {
+    const ok = project({ schemaVersion: 1, checks: [{ ...check("web"), cwd: "apps/web", paths: ["apps/web/**"] }] });
+    expect((await loadConfig(ok.p)).config.checks[0]).toMatchObject({ cwd: "apps/web", paths: ["apps/web/**"] });
+    for (const bad of [{ cwd: "../other" }, { cwd: "/tmp" }, { paths: ["../x/**"] }, { paths: [] }]) {
+      const { p } = project({ schemaVersion: 1, checks: [{ ...check("web"), ...bad }] });
+      await expect(loadConfig(p)).rejects.toThrow(/checks\.0\.(cwd|paths)/);
+    }
+  });
+
   it("applies defaults: concurrency 2, maxRounds 3, remote origin", async () => {
     const { p, text } = project({ schemaVersion: 1, checks: [check("test")] });
     const { config, sha256 } = await loadConfig(p);

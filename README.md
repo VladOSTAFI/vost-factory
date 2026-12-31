@@ -121,12 +121,33 @@ Confirm the detected checks. Then:
 ```
 
 - `checks` is required and must not be empty. The gate reads this file from the main checkout, so a branch cannot weaken its own checks.
+- A check may set `cwd` (the folder it runs in, relative to the repository root) and `paths` (globs relative to the root). The gate runs a check with `paths` only when the slice changed a matching file and reports it as `skipped` otherwise; a skipped check counts as passed. The baseline on the base branch always runs every check. See [Projects with several applications](#projects-with-several-applications).
 - `setup` runs in every new worktree.
 - `protectedPaths`: a slice that changes a matching file is blocked until you approve that exact content (`/vost:approve`) or reject it (`/vost:answer`).
 - `maxRounds` limits fix loops, per slice and for the final review. `maxCostUsdPerJob` is checked between steps, so a job can slightly exceed it.
 - `concurrency` is the number of jobs that may build at the same time; tasks inside a job run one after another.
 
-Each PR is developed in its own git worktree, next to the project and outside it: `../.worktrees-<project>/<branch>/`. Nested worktrees are picked up by recursive tools, and a worktree without its own `node_modules` would silently resolve dependencies from its parent. Worktrees stay until the job is done, because feedback needs them; completion removes only clean ones and lists the others in `/vost:status`.
+### Projects with several applications
+
+If the root `package.json` has scripts that cover every package (turbo, nx, `pnpm -r`), `/vost:init` uses those and every gate runs all of them. Without root scripts it gives each application its own checks: npm/pnpm/yarn/bun workspace members, and separate Node or Python projects in top-level folders or in `apps/`, `packages/`, `services/`, `libs/`, `projects/` and `modules/`.
+
+```json
+{
+  "setup": ["pnpm install --frozen-lockfile", "cd services/api && uv sync"],
+  "checks": [
+    { "name": "web-types", "run": "pnpm run typecheck", "cwd": "apps/web",
+      "paths": ["apps/web/**", "packages/ui/**", "package.json", "pnpm-lock.yaml"], "timeoutSec": 300 },
+    { "name": "web-test", "run": "pnpm run test --run", "cwd": "apps/web",
+      "paths": ["apps/web/**", "packages/ui/**", "package.json", "pnpm-lock.yaml"], "timeoutSec": 900 },
+    { "name": "api-test", "run": "uv run pytest", "cwd": "services/api",
+      "paths": ["services/api/**"], "timeoutSec": 900 }
+  ]
+}
+```
+
+A slice that only changes `services/api` runs `api-test` and skips the web checks. `paths` is matched against the files the slice itself changed (from its parent to its head), so include everything an application depends on: init adds the workspace packages it depends on (transitively) and the root manifest and lockfile, but it cannot see shared code outside the workspace graph, generated clients or config read at runtime. Leave `paths` out of a check that must always run. Every application still has to pass on the base branch, because the baseline runs every check.
+
+ next to the project and outside it: `../.worktrees-<project>/<branch>/`. Nested worktrees are picked up by recursive tools, and a worktree without its own `node_modules` would silently resolve dependencies from its parent. Worktrees stay until the job is done, because feedback needs them; completion removes only clean ones and lists the others in `/vost:status`.
 
 Branches are named `feature/<ticket or slug>`; the job ID never appears in a branch name, commit, PR title or PR body.
 

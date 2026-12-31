@@ -55,6 +55,28 @@ describe("gate", () => {
     expect(r.checks.map((c) => c.name)).toEqual(["strict"]);
   });
 
+  it("skips a check whose paths the slice did not touch, runs one whose paths it did, in its cwd", async () => {
+    const { project, dir, reload } = await prepared(
+      baseConfig({
+        checks: [
+          { name: "web-test", run: "test -f marker.txt", timeoutSec: 30, cwd: "apps/web", paths: ["apps/web/**"] },
+          { name: "api-test", run: "exit 1", timeoutSec: 30, cwd: "apps/api", paths: ["apps/api/**"] },
+        ],
+      }),
+    );
+    commitFile(dir, "apps/web/marker.txt");
+    const r = await gate(project, await reload(), 1);
+    expect(r.checks.map((c) => [c.name, c.outcome])).toEqual([
+      ["web-test", "pass"],
+      ["api-test", "skipped"],
+    ]);
+    expect(r.verdict).toBe("pass");
+    commitFile(dir, "apps/api/x.py");
+    const again = await gate(project, await reload(), 1);
+    expect(again.checks.map((c) => c.outcome)).toEqual(["pass", "fail"]);
+    expect(again.verdict).toBe("fail");
+  });
+
   it("refuses a worktree with uncommitted changes", async () => {
     const { project, dir, reload } = await prepared();
     writeFileSync(join(dir, "wip.txt"), "wip\n");

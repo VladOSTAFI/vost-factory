@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Projects with several applications: a check can set `cwd` (the folder it runs in, relative to the repository root) and `paths` (globs). The gate runs a check with `paths` only when the slice changed a matching file, and reports it as `skipped` otherwise; skipped checks count as passed. The baseline still runs every check. A missing `cwd` is an environment problem, and both fields must stay inside the repository.
+- `/vost:init` detects monorepos: root `package.json` scripts still win (turbo, nx, `pnpm -r`); without them, every npm/pnpm/yarn/bun workspace member (from `workspaces` or `pnpm-workspace.yaml`) and every separate Node or Python application (top-level folders and the children of `apps/`, `packages/`, `services/`, `libs/`, `projects/`, `modules/`) gets its own checks, named `<folder>-<check>`, with `cwd` set and `paths` covering the application, the workspace packages it depends on, and the root manifest and lockfile. Separate applications are installed in their own folders (`cd <dir> && ...` in `setup`).
+- Existing configs are unchanged: both fields are optional.
+
 ## 1.0.0
 
 - Feedback after the PRs are open: `/vost:feedback <id> <text>` saves the text, syncs the stack with `gh stack sync` (checking the real state of the branches, because `sync` can exit 0 and change nothing), rebases the open slices onto the base when lower PRs were squash-merged, has `reviewer-code` turn the text into findings per open slice, runs the fix loop with a fresh round counter, and updates the same PRs. Feedback about a merged slice goes to the lowest open slice. With every PR merged it is refused with advice to create a new job.

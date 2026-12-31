@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectChecks } from "../src/detect.js";
@@ -52,4 +52,67 @@ describe("detectChecks", () => {
   it("returns nothing for an unknown project", async () => {
     expect(await detectChecks(tmpDir())).toEqual({ setup: [], checks: [] });
   });
+
+  it("a monorepo whose root has scripts keeps the root checks", async () => {
+    const d = tmpDir();
+    writeFileSync(join(d, "package.json"), JSON.stringify({ workspaces: ["apps/*"], scripts: { test: "turbo run test" } }));
+    write(d, "apps/web/package.json", pkg({ test: "jest" }));
+    const r = await detectChecks(d);
+    expect(r.checks).toEqual([{ name: "test", run: "npm run test", timeoutSec: 900 }]);
+  });
+
+  it("gives every workspace member its own checks, with the packages it depends on in paths", async () => {
+    const d = tmpDir();
+    writeFileSync(join(d, "package.json"), JSON.stringify({ private: true }));
+    writeFileSync(join(d, "pnpm-workspace.yaml"), "packages:\n  - 'apps/*'\n  - \"packages/*\"\n  - '!packages/ignored'\n");
+    writeFileSync(join(d, "pnpm-lock.yaml"), "");
+    write(d, "apps/web/package.json", JSON.stringify({ name: "web", scripts: { typecheck: "tsc", test: "vitest" }, dependencies: { "@acme/ui": "workspace:*" } }));
+    write(d, "packages/ui/package.json", JSON.stringify({ name: "@acme/ui", scripts: { test: "vitest run" }, dependencies: { "@acme/tokens": "workspace:*" } }));
+    write(d, "packages/tokens/package.json", JSON.stringify({ name: "@acme/tokens" }));
+    write(d, "packages/ignored/package.json", pkg({ test: "jest" }));
+    const r = await detectChecks(d);
+    expect(r.setup).toEqual(["pnpm install --frozen-lockfile"]);
+    expect(r.checks).toEqual([
+      { name: "web-types", run: "pnpm run typecheck", timeoutSec: 300, cwd: "apps/web", paths: ["apps/web/**", "packages/ui/**", "packages/tokens/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+      { name: "web-test", run: "pnpm run test --run", timeoutSec: 900, cwd: "apps/web", paths: ["apps/web/**", "packages/ui/**", "packages/tokens/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+      { name: "ui-test", run: "pnpm run test", timeoutSec: 900, cwd: "packages/ui", paths: ["packages/ui/**", "packages/tokens/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+    ]);
+  });
+
+  it("detects separate applications without a workspace, each installed in its own folder", async () => {
+    const d = tmpDir();
+    write(d, "frontend/package.json", pkg({ lint: "eslint ." }));
+    write(d, "frontend/package-lock.json", "{}");
+    write(d, "services/api/pyproject.toml", "[tool.pytest.ini_options]\n");
+    write(d, "services/api/uv.lock", "");
+    write(d, "node_modules/junk/package.json", pkg({ test: "x" }));
+    const r = await detectChecks(d);
+    expect(r.setup).toEqual(["cd frontend && npm ci --prefer-offline", "cd services/api && uv sync"]);
+    expect(r.checks).toEqual([
+      { name: "frontend-lint", run: "npm run lint", timeoutSec: 300, cwd: "frontend", paths: ["frontend/**"] },
+      { name: "api-test", run: "uv run pytest", timeoutSec: 900, cwd: "services/api", paths: ["services/api/**"] },
+    ]);
+  });
+
+  it("uses the whole path when two applications share a folder name", async () => {
+    const d = tmpDir();
+    write(d, "apps/admin/package.json", pkg({ test: "jest" }));
+    write(d, "services/admin/package.json", pkg({ test: "jest" }));
+    const names = (await detectChecks(d)).checks.map((c) => c.name);
+    expect(names).toEqual(["apps-admin-test", "services-admin-test"]);
+  });
+
+  it("keeps root Python checks next to the checks of a frontend folder", async () => {
+    const d = tmpDir();
+    writeFileSync(join(d, "pyproject.toml"), "[tool.ruff]\n");
+    write(d, "web/package.json", pkg({ test: "jest" }));
+    const r = await detectChecks(d);
+    expect(r.checks.map((c) => c.name)).toEqual(["lint", "web-test"]);
+    expect(r.checks[0]!.paths).toBeUndefined();
+  });
 });
+
+function write(root: string, file: string, text: string) {
+  mkdirSync(join(root, file, ".."), { recursive: true });
+  writeFileSync(join(root, file), text);
+}
