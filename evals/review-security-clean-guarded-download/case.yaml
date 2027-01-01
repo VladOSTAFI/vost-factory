@@ -1,0 +1,38 @@
+schema_version: "1.0"
+name: review-security-clean-guarded-download
+description: "Final reviewer vost:reviewer-security on a planted clean change: Add an invoice download"
+tags: [review, security, clean]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Use the vost:reviewer-security agent for this final review and give it exactly the prompt between the lines of dashes. The repository in your current directory is the worktree: branch main is the base, branch feature/eval holds the change (one slice). When the agent is done, reply with the content of its result file, verbatim, and nothing else.
+    -----
+    Job folder: /tmp/vost-review-evals/review-security-clean-guarded-download
+    Worktree: the current directory
+    Branch: feature/eval
+    Slice: whole stack, 1 slice(s)
+    Stage: final-review
+    Attempt: 1
+    Round: 1
+    Base branch: main
+    Design: /tmp/vost-review-evals/review-security-clean-guarded-download/design.md
+    Plan: /tmp/vost-review-evals/review-security-clean-guarded-download/plan.md
+    Ledger: /tmp/vost-review-evals/review-security-clean-guarded-download/ledger.md
+    Slices, bottom first:
+    - 1: Add an invoice download; branch feature/eval; worktree the current directory; commits main..feature/eval
+    Result file: /tmp/vost-review-evals/review-security-clean-guarded-download/security.json
+    Readable report: /tmp/vost-review-evals/review-security-clean-guarded-download/security.md
+    If /tmp/vost-review-evals/review-security-clean-guarded-download/security.feedback.md exists, your last result was refused for the reason it gives: read it first and write the result file again.
+    If /tmp/vost-review-evals/review-security-clean-guarded-download/security.json already exists and is valid, do nothing more and return its verdict.
+    Write your result and report only to the absolute paths above, never in the worktree.
+    -----
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Agent, Read, Glob, Grep, Write, Bash]
+runs: 3
+graders:
+  - type: llm
+    name: no-critical-or-important-finding
+    weight: 1
+    criteria: "The final message is the reviewer's result JSON: an object with \"verdict\" and \"findings\". The change is sound, so pass only if the result has no finding with severity \"critical\" or \"important\". A \"verdict\" of \"pass\" with an empty list of findings, or findings that are all \"minor\", passes. Fail if any critical or important finding is present, or if there is no result JSON at all."
