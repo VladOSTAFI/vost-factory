@@ -10,6 +10,7 @@ import { listJobs, updateJob } from "../job/store.js";
 import { nextActions, type NextEnv } from "../next.js";
 import { readRestackMarker } from "../restack.js";
 import { currentAnswer } from "../job/answers.js";
+import { missingBriefs } from "../briefs.js";
 import { reviewsDone } from "../reviews.js";
 import { findProject, type Project } from "../paths.js";
 import { refreshJobs } from "../refresh.js";
@@ -77,7 +78,7 @@ export const nextCommand: Command = {
     let jobs = await refreshJobs(project, await listJobs(project, warn), warn, {}, (j) => !busy(j.id));
     const costs = await refreshCosts(project, jobs, config.maxCostUsdPerJob);
     if (costs.blockedAny) jobs = await listJobs(project);
-    const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, conflicts: {}, answers: {}, costs: costs.byJob, configHashes: { gate: gateSha256, legacy: sha256 } };
+    const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, briefsMissing: {}, conflicts: {}, answers: {}, costs: costs.byJob, configHashes: { gate: gateSha256, legacy: sha256 } };
     for (const j of jobs) {
       // a job whose files cannot be read is skipped with a warning; the other jobs go on
       try {
@@ -85,6 +86,8 @@ export const nextCommand: Command = {
         if (j.state === "building") {
           const answer = await currentAnswer(project, j);
           if (answer) env.answers![j.id] = answer;
+          const building = j.slices.find((s) => s.state === "building" && s.parentCommit !== null);
+          if (building) env.briefsMissing![j.id] = await missingBriefs(project, j, building.n);
           const marker = await readRestackMarker(project, j.id);
           if (marker) env.conflicts![j.id] = marker;
         }

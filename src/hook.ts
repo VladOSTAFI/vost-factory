@@ -337,7 +337,7 @@ const CLI_ONLY = /(^|\/)(job\.json|config\.json|baseline\.json|runner\.lock|pend
 const AGENT_ALLOWED = [
   /^tmp\//,
   /^jobs\/[^/]+\/ledger\.md$/,
-  /^jobs\/[^/]+\/slices\/\d+\/(?!finish-failures$|fix-failures$|gate-\d+\.(json|log)$|setup\.log$)[^/]+$/,
+  /^jobs\/[^/]+\/slices\/\d+\/(?!finish-failures$|fix-failures$|task-\d+-brief\.md$|gate-\d+\.(json|log)$|setup\.log$)[^/]+$/,
   /^jobs\/[^/]+\/slices\/\d+\/.+\/.+$/,
   /^jobs\/[^/]+\/reviews\/(feedback-\d+\/)?round-\d+\/reviewer-(code|security|ui)\.(json|md)$/,
   /^jobs\/[^/]+\/feedback-\d+\.(json|report\.md)$/,

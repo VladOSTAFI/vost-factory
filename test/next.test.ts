@@ -59,6 +59,14 @@ describe("nextActions", () => {
     expect(nextActions([gating], cfg(), [], env)[0]).toMatchObject({ kind: "cli", args: ["gate", "001-job", "1"] });
   });
 
+  it("a prepared building slice with a missing brief gets prepare, not the slice-lead", () => {
+    const building = slice(1, { state: "building", parentCommit: "p".repeat(40), headCommit: "p".repeat(40) });
+    const j = job(1, "building", [building, slice(2)]);
+    const a = nextActions([j], cfg(), [], { ...env, briefsMissing: { "001-job": true } });
+    expect(a).toEqual([{ key: "prepare:001-job:1", jobId: "001-job", kind: "cli", args: ["prepare", "001-job", "1"] }]);
+    expect(nextActions([j], cfg(), [], { ...env, briefsMissing: { "001-job": false } })[0]).toMatchObject({ key: "lead:001-job:1" });
+  });
+
   it("a passed slice is followed by prepare for the next one", () => {
     const passed = slice(1, { state: "passed", parentCommit: "p", headCommit: "h", gate: { verdict: "pass", commit: "h", parent: "p", configSha256: "c" } });
     const a = nextActions([job(1, "building", [passed, slice(2)])], cfg(), [], env);

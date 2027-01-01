@@ -200,6 +200,11 @@ describe("I6: file tools under .vost/", () => {
     }
   });
 
+  it("a factory agent may not write a task brief, but still writes the report", () => {
+    expect(decide(write(`${V}/jobs/001-x/slices/1/task-1-brief.md`, agent), null, V)).toMatchObject({ deny: true });
+    expect(decide(write(`${V}/jobs/001-x/slices/1/task-1-report.md`, agent), null, V)).toEqual({ deny: false });
+  });
+
   it("factory agents write only the ledger, their slice folder, review and feedback results and tmp", () => {
     for (const f of [
       `${V}/jobs/001-x/ledger.md`,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePlan, type ParsedPlan, type PlanError } from "../src/plan/parse.js";
+import { parsePlan, planHeader, taskText, type ParsedPlan, type PlanError } from "../src/plan/parse.js";
 import { STACK_PLAN, VALID_PLAN } from "./fixtures.js";
 
 const slicesBlock = (json: string) => `\n## Slices\n\n\`\`\`vost-slices\n${json}\n\`\`\`\n`;
@@ -63,5 +63,52 @@ describe("parsePlan", () => {
     const same = parsePlan(tasks(1, 2) + slicesBlock(`[${slice(1, [1], "feature/a")}, ${slice(2, [2], "feature/a")}]`));
     expect(messages(same)).toMatch(/same branch/);
     expect(messages(parsePlan(tasks(1) + slicesBlock(`[${slice(1, [1, 4])}]`)))).toMatch(/task 4, which has no/);
+  });
+});
+
+describe("taskText and planHeader", () => {
+  const md = [
+    "# Plan",
+    "",
+    "> **For agentic workers:** use the skill.",
+    "",
+    "Goal: export.",
+    "",
+    "## Slices",
+    "",
+    "```vost-slices",
+    "[]",
+    "```",
+    "",
+    "## Tasks",
+    "",
+    "### Task 1: One",
+    "body one",
+    "```md",
+    "### Task 9: inside a fence",
+    "```",
+    "tail one",
+    "",
+    "### Task 2: Two",
+    "body two",
+    "",
+  ].join("\n");
+
+  it("returns a task with its fenced block and stops at the next heading", () => {
+    const t = taskText(md, 1)!;
+    expect(t).toContain("### Task 9: inside a fence");
+    expect(t).toContain("tail one");
+    expect(t).not.toContain("Task 2");
+    expect(taskText(md, 2)).toBe("### Task 2: Two\nbody two");
+    expect(taskText(md, 9)).toBeNull();
+  });
+
+  it("drops the agentic-workers line and the Slices section from the header", () => {
+    const h = planHeader(md);
+    expect(h).toContain("Goal: export.");
+    expect(h).toContain("## Tasks");
+    expect(h).not.toContain("agentic workers");
+    expect(h).not.toContain("## Slices");
+    expect(h).not.toContain("vost-slices");
   });
 });

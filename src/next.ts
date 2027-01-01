@@ -28,6 +28,8 @@ export type NextEnv = {
   pluginRoot: string;
   /** Per job: the reviewers that already left a result file in the current round (read from disk by `vost next`). */
   reviewsDone?: Record<string, string[]>;
+  /** Per job: a brief of the building slice is missing on disk (read by `vost next`); `prepare` writes them again. */
+  briefsMissing?: Record<string, boolean>;
   /** Per job: a restack that stopped on a conflict and waits for an agent. */
   conflicts?: Record<string, RestackMarker>;
   /** Per job: the known cost in USD (null or missing: unknown, which never stops a job). */
@@ -191,7 +193,7 @@ function sliceAction(env: NextEnv, job: Job, config: Config): Action {
       if (slice.attempt >= config.maxRounds + slice.extraRounds && slice.gate?.verdict === "fail") {
         return { ...base, key: `slice-done:${job.id}:${n}`, kind: "cli", args: ["slice-done", job.id, n] };
       }
-      if (slice.parentCommit === null) return { ...base, key: `prepare:${job.id}:${n}`, kind: "cli", args: ["prepare", job.id, n] };
+      if (slice.parentCommit === null || env.briefsMissing?.[job.id]) return { ...base, key: `prepare:${job.id}:${n}`, kind: "cli", args: ["prepare", job.id, n] };
       return {
         ...base,
         key: `lead:${job.id}:${n}`,

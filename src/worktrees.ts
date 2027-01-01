@@ -12,6 +12,7 @@ import type { Job, Slice } from "./job/schema.js";
 import { jobDir, updateJob } from "./job/store.js";
 import type { Project } from "./paths.js";
 import { failText, git } from "./base.js";
+import { writeBriefs } from "./briefs.js";
 
 /** Absolute worktree path of a slice; job.json stores it relative to the project root. */
 export const worktreePath = (project: Project, slice: Slice) => resolve(project.root, slice.worktree);
@@ -42,6 +43,7 @@ export async function prepareSlice(project: Project, job: Job, n: number): Promi
   if (slice.parentCommit !== null) {
     // Already prepared: reuse the worktree, restoring it when the folder disappeared.
     await ensureWorktree(project, job, n);
+    await writeBriefs(project, job, n, config);
     return sliceOf(job, n);
   }
 
@@ -99,6 +101,7 @@ export async function prepareSlice(project: Project, job: Job, n: number): Promi
       s.n === n ? { ...s, parentCommit: parent, headCommit: parent, state: "building" as const } : s,
     ),
   }));
+  await writeBriefs(project, updated, n, config);
   return sliceOf(updated, n);
 }
 
