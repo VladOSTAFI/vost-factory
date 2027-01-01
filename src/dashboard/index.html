@@ -241,6 +241,7 @@ a { color: var(--text-brand); text-underline-offset: 2px; }
 .meta { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; font-size: 14px; line-height: 20px; }
 .meta dt { color: var(--text-muted); }
 .meta dd { margin: 0; color: var(--text-default); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.meta dd.branches { white-space: pre-line; }
 
 /* Slice steps (after RightPanel's step list) */
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -529,6 +530,7 @@ a { color: var(--text-brand); text-underline-offset: 2px; }
       ["Cost", d.costText],
     ];
     if (d.round > 0) rows.push(["Review round", String(d.round)]);
+    if (d.branches && d.branches.length) rows.push(["Branches (local, not pushed)", d.branches.join("\n"), "mono branches"]);
     rows.forEach(function (r) {
       meta.appendChild(el("dt", "", r[0]));
       meta.appendChild(el("dd", r[2] || "", r[1]));

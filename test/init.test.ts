@@ -84,3 +84,29 @@ describe("init --from-file", () => {
     expect(existsSync(join(repo, ".vost", "config.json"))).toBe(true);
   });
 });
+
+describe("init --detect publish suggestion", () => {
+  const detect = async (repo: string) => {
+    const out: string[] = [];
+    await main(["init", "--detect"], { cwd: repo, out: (s) => out.push(s), err: () => {} });
+    return JSON.parse(out.join("")).publish as { suggested: string; reason: string };
+  };
+
+  it("suggests local without a remote", async () => {
+    const p = await detect(makeRepo());
+    expect(p.suggested).toBe("local");
+    expect(p.reason).toMatch(/remote/);
+  });
+
+  it("suggests github for a github.com origin, local for another host", async () => {
+    const repo = makeRepo();
+    git(repo, "remote", "add", "origin", "https://github.com/acme/widgets.git");
+    expect((await detect(repo)).suggested).toBe("github");
+    git(repo, "remote", "set-url", "origin", "git@github.com:acme/widgets.git");
+    expect((await detect(repo)).suggested).toBe("github");
+    git(repo, "remote", "set-url", "origin", "https://gitlab.com/acme/widgets.git");
+    const p = await detect(repo);
+    expect(p.suggested).toBe("local");
+    expect(p.reason).toMatch(/github\.com/);
+  });
+});

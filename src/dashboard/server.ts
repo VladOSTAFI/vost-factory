@@ -4,12 +4,12 @@ import { lstat, open, readdir } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { waitingFor } from "../commands/status.js";
+import { localBranches, waitingFor } from "../commands/status.js";
 import { JOB_ID, type Job } from "../job/schema.js";
 import { jobDir, readJob } from "../job/store.js";
 import type { Project } from "../paths.js";
 import indexHtml from "./index.html";
-import { attentionOf, COLUMNS, columnOf, elapsedOf, escapeHtml, formatCost, renderCard, renderLog, renderMarkdown, nextCommands, shortWait, sliceStep, sourceText, STATE_LABEL, toneOf } from "./render.js";
+import { attentionOf, COLUMNS, columnOf, elapsedOf, escapeHtml, formatCost, labelOf, renderCard, renderLog, renderMarkdown, nextCommands, shortWait, sliceStep, sourceText, STATE_LABEL, toneOf } from "./render.js";
 
 export type DashboardOpts = {
   /** 0 picks any free port; by default a port derived from the project path, or the next free one. */
@@ -109,7 +109,8 @@ async function details(project: Project, job: Job, now: Date) {
   }
   return {
     ...summary(job, now),
-    stateLabel: STATE_LABEL[job.state],
+    stateLabel: labelOf(job),
+    branches: localBranches(job),
     shortWait: shortWait(job) || null,
     commands: nextCommands(job),
     resumeLabel: job.resumeState ? STATE_LABEL[job.resumeState] : null,

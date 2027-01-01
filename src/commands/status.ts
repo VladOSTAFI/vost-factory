@@ -6,6 +6,12 @@ import { findProject } from "../paths.js";
 import { leftoverWorktrees, refreshJobs } from "../refresh.js";
 import { refFrom } from "./common.js";
 
+/** The state as the user reads it: a job finished without GitHub says so. */
+export const stateText = (job: Job): string => (job.state === "done" && job.publishedLocally ? "Finished locally" : job.state);
+
+/** The branches of a job finished locally, bottom first; empty for every other job. */
+export const localBranches = (job: Job): string[] => (job.state === "done" && job.publishedLocally ? [...job.slices].filter((s) => s.state !== "merged").sort((a, b) => a.n - b.n).map((s) => s.branch) : []);
+
 /** What the job needs from you, or an empty string. */
 export function waitingFor(job: Job): string {
   switch (job.state) {
@@ -34,14 +40,16 @@ export const statusCommand: Command = {
       if (!job) return 0;
       const valid = await approvalsValid(job, project);
       if (ctx.json) {
-        ctx.out(`${JSON.stringify({ ...job, approvalsValid: valid, waitingFor: waitingFor(job) || null }, null, 2)}\n`);
+        ctx.out(`${JSON.stringify({ ...job, approvalsValid: valid, waitingFor: waitingFor(job) || null, branches: localBranches(job) }, null, 2)}\n`);
         return 0;
       }
-      ctx.out(`${job.id}  ${job.state}${job.resumeState ? ` (was ${job.resumeState})` : ""}\n${job.title}\n`);
+      ctx.out(`${job.id}  ${stateText(job)}${job.resumeState ? ` (was ${job.resumeState})` : ""}\n${job.title}\n`);
       ctx.out(`approvals: design ${valid.design ? "valid" : "no"}, plan ${valid.plan ? "valid" : "no"}\n`);
       for (const s of job.slices) {
         ctx.out(`slice ${s.n}  ${s.state.padEnd(8)} ${s.branch}${s.pr ? `  ${s.pr.url}` : ""}\n`);
       }
+      const branches = localBranches(job);
+      if (branches.length > 0) ctx.out(`branches (local, not pushed), bottom first:\n${branches.map((b) => `  ${b}\n`).join("")}`);
       const w = waitingFor(job);
       if (w) ctx.out(`waiting for you: ${w}\n`);
       const left = leftoverWorktrees(project, job);
@@ -52,7 +60,7 @@ export const statusCommand: Command = {
     const jobs = await refreshJobs(project, found, (w) => ctx.err(`vost: warning: ${w}\n`));
     if (ctx.json) {
       const rows = [
-        ...jobs.map((j) => ({ id: j.id, title: j.title, state: j.state, waitingFor: waitingFor(j) || null })),
+        ...jobs.map((j) => ({ id: j.id, title: j.title, state: j.state, ...(j.publishedLocally && j.state === "done" ? { label: stateText(j) } : {}), waitingFor: waitingFor(j) || null })),
         ...broken.map((b) => ({ id: b.id, title: null, state: "unreadable", waitingFor: "fix or remove its job.json", problem: b.problem })),
       ];
       ctx.out(`${JSON.stringify(rows, null, 2)}\n`);
@@ -65,7 +73,7 @@ export const statusCommand: Command = {
     }
     for (const j of jobs) {
       const w = waitingFor(j);
-      ctx.out(`${j.id.padEnd(28)} ${j.state.padEnd(14)} ${j.title}${w ? `\n${" ".repeat(44)}-> ${w}` : ""}\n`);
+      ctx.out(`${j.id.padEnd(28)} ${stateText(j).padEnd(14)} ${j.title}${w ? `\n${" ".repeat(44)}-> ${w}` : ""}\n`);
       const left = leftoverWorktrees(project, j);
       if (left.length > 0) ctx.out(`${" ".repeat(44)}worktrees kept (uncommitted changes): ${left.join(", ")}\n`);
     }

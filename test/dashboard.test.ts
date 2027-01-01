@@ -1,3 +1,4 @@
+import { main } from "../src/cli.js";
 import { request } from "node:http";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -218,5 +219,25 @@ describe("dashboard files", () => {
     const big = await raw(d.port, `/api/jobs/${job.id}/files/ledger.md`);
     expect(big.body.length).toBeLessThan(1_000_100);
     expect(big.body).toContain("[truncated]");
+  });
+});
+
+describe("dashboard and status for a job finished locally", () => {
+  it("says Finished locally, lists the branches and offers feedback", async () => {
+    const { project, job, repo } = await makeProject();
+    const done = await updateJob(project, job.id, (j) => ({ ...j, state: "done", publishedLocally: true }));
+    expect(renderCard(done, new Date())).toContain("Finished locally");
+    expect(renderCard({ ...done, publishedLocally: false }, new Date())).not.toContain("Finished locally");
+    expect(nextCommands(done)[0]!.command).toBe(`/vost:feedback ${job.id} <what to change>`);
+    const d = await serve(project);
+    const detail = JSON.parse((await raw(d.port, `/api/jobs/${job.id}`)).body);
+    expect(detail.stateLabel).toBe("Finished locally");
+    expect(detail.branches).toEqual(["feature/s1", "feature/s2"]);
+    const out: string[] = [];
+    await main(["status", job.id], { cwd: repo, out: (s) => out.push(s), err: () => {}, stdin: async () => "" });
+    expect(out.join("")).toContain("Finished locally");
+    expect(out.join("")).toContain("feature/s2");
+    const page = (await raw(d.port, "/")).body;
+    expect(page).not.toMatch(/https?:\/\//);
   });
 });

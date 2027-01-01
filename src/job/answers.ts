@@ -8,7 +8,7 @@ type Event = { at: string; from: string | null; to: string };
 
 /**
  * The heading (`## Answer <time>`) of the user's answer that belongs to the job's current fix cycle, or null.
- * A cycle starts when a final review starts (building -> reviewing) or feedback arrives (pr_review -> building);
+ * A cycle starts when a final review starts (building -> reviewing) or feedback arrives (pr_review -> building, or done -> building for a job finished locally);
  * an answer given before that start was about something else and is never handed to a later agent.
  */
 export async function currentAnswer(project: Project, job: Job): Promise<string | null> {
@@ -27,7 +27,7 @@ export async function currentAnswer(project: Project, job: Job): Promise<string 
         return [];
       }
     });
-  const start = events.filter((e) => (e.from === "building" && e.to === "reviewing") || e.from === "pr_review").at(-1);
+  const start = events.filter((e) => (e.from === "building" && e.to === "reviewing") || e.from === "pr_review" || e.from === "done").at(-1);
   if (!start) return null;
   return last[1]! > start.at ? last[0] : null;
 }

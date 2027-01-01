@@ -88,6 +88,9 @@ export const STATE_LABEL: Record<Job["state"], string> = {
   cancelled: "Cancelled",
 };
 
+/** The label of a job: a job finished without GitHub says so instead of "Done". */
+export const labelOf = (job: Pick<Job, "state" | "publishedLocally">): string => (job.state === "done" && job.publishedLocally ? "Finished locally" : STATE_LABEL[job.state]);
+
 /** Badge tone of a job state, named after the design system's badge types. */
 export type Tone = "default" | "brand" | "success" | "warning" | "error" | "info";
 export function toneOf(job: Job): Tone {
@@ -146,6 +149,8 @@ export function nextCommands(job: Job): { label: string; command: string }[] {
       return [approve, revise];
     case "blocked":
       return job.approvalBlocked ? [approve, revise] : [{ label: "Answer", command: `/vost:answer ${job.id} <your answer>` }];
+    case "done":
+      return job.publishedLocally ? [{ label: "Ask for changes", command: `/vost:feedback ${job.id} <what to change>` }] : [];
     case "pr_review":
       return [{ label: "Ask for changes", command: `/vost:feedback ${job.id} <what to change>` }];
     default:
@@ -161,9 +166,9 @@ export function renderCard(job: Job, now: Date): string {
     : attn === "waiting"
       ? `<p class="flag"><span class="badge solid-warning">Needs you</span><span class="flag-text">${escapeHtml(shortWait(job))}</span></p>`
       : "";
-  const state = `<span class="badge tone-${toneOf(job)}"><span class="dot"></span>${escapeHtml(STATE_LABEL[job.state])}</span>`;
+  const state = `<span class="badge tone-${toneOf(job)}"><span class="dot"></span>${escapeHtml(labelOf(job))}</span>`;
   return [
-    `<article class="card${attn ? ` attn-${attn}` : ""}${job.state === "cancelled" ? " cancelled" : ""}" data-id="${escapeHtml(job.id)}" tabindex="0" role="button" aria-label="${escapeHtml(job.title)}, ${escapeHtml(STATE_LABEL[job.state])}">`,
+    `<article class="card${attn ? ` attn-${attn}` : ""}${job.state === "cancelled" ? " cancelled" : ""}" data-id="${escapeHtml(job.id)}" tabindex="0" role="button" aria-label="${escapeHtml(job.title)}, ${escapeHtml(labelOf(job))}">`,
     `<div class="card-top">${state}<span class="id">${escapeHtml(job.id.replace(/-.*/, ""))}</span></div>`,
     `<h3>${escapeHtml(job.title)}</h3>`,
     flag,

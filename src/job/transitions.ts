@@ -17,6 +17,10 @@ export type Facts = Partial<{
   /** All PRs are open and the stack order is verified. */
   prsOpen: boolean;
   allPrsMerged: boolean;
+  /** `vost publish` in local mode checked the branches and the job finishes without GitHub. */
+  localPublished: boolean;
+  /** Feedback on a job that finished locally sends it back to building. */
+  localFeedback: boolean;
   /** No slice has been prepared yet (a new plan would replace `slices`, so built work must not be thrown away). */
   nothingBuilt: boolean;
 }>;
@@ -36,6 +40,7 @@ const EDGES: Partial<Record<State, readonly State[]>> = {
   reviewing: ["publishing", "building", "done"],
   publishing: ["pr_review", "done"],
   pr_review: ["building", "done"],
+  done: ["building"],
 };
 
 /** Where a blocked job can go other than back to its resume state. */
@@ -123,12 +128,18 @@ export function transition(job: Job, to: State, facts: Facts): Job {
     case "publishing>pr_review":
       need(facts.prsOpen, "the PRs are not all open with a verified stack order");
       break;
+    case "publishing>done":
+      if (facts.localPublished) return { ...next, publishedLocally: true };
+      need(facts.allPrsMerged, "not every PR is merged");
+      break;
     case "pr_review>done":
     case "building>done":
     case "reviewing>done":
-    case "publishing>done":
       need(facts.allPrsMerged, "not every PR is merged");
       break;
+    case "done>building":
+      need(facts.localFeedback && job.publishedLocally, "only a job finished locally can go back to building, and only through feedback");
+      return { ...next, publishedLocally: false };
   }
   return next;
 }

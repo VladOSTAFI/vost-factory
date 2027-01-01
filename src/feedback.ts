@@ -110,18 +110,23 @@ export async function dirtyOpenSlices(project: Project, job: Job): Promise<numbe
 export type FeedbackResult = { job: Job; k: number; refresh: RefreshResult; routedTo: number | null };
 
 /**
- * The first half of /vost:feedback. Refreshes from GitHub, refuses when nothing is open, saves the text as
+ * The first half of /vost:feedback. Refreshes from GitHub (a job finished locally has no PRs: no refresh, no stack sync), refuses when nothing is open, saves the text as
  * feedback-<k>.md, syncs the stack, rebases the open slices onto the base when lower PRs were squash-merged, and
  * moves the job back to `building` with the round counter restarted. `reviewer-code` then turns the text into
  * findings (`vost feedback-done`), the fix loop runs and publish updates the same PRs.
  */
 export async function startFeedback(project: Project, found: Job, text: string, about: number | null = null, opts: StackOpts = {}): Promise<FeedbackResult> {
-  const refreshed = await refreshJob(project, await resolveJob(project, found.id), opts);
+  const current = await resolveJob(project, found.id);
+  // a job finished locally has no PRs: nothing to read from GitHub and no stack to sync
+  const local = current.state === "done" && current.publishedLocally;
+  const refreshed: RefreshResult = local ? { job: current, warnings: [], closed: [], merged: [], removed: [], kept: [] } : await refreshJob(project, current, opts);
   const job = refreshed.job;
-  if (job.state === "done" || (job.slices.length > 0 && job.slices.every((s) => s.state === "merged"))) {
-    throw refused(`every PR of job ${job.id} is merged, so there is nothing left to change; create a new job for the follow-up work (/vost:new)`);
+  if (!local) {
+    if (job.state === "done" || (job.slices.length > 0 && job.slices.every((s) => s.state === "merged"))) {
+      throw refused(`every PR of job ${job.id} is merged, so there is nothing left to change; create a new job for the follow-up work (/vost:new)`);
+    }
+    if (job.state !== "pr_review") throw refused(`job ${job.id} is in state ${job.state}; feedback applies to a job whose PRs are open (pr_review) or that finished locally (done)`);
   }
-  if (job.state !== "pr_review") throw refused(`job ${job.id} is in state ${job.state}; feedback applies to a job whose PRs are open (pr_review)`);
   const open = openSlices(job);
   let routedTo: number | null = null;
   if (about !== null) {
@@ -134,24 +139,26 @@ export async function startFeedback(project: Project, found: Job, text: string, 
   await mkdir(jobDir(project, job.id), { recursive: true });
   await writeFile(feedbackFile(project, job, k), `# Feedback ${k}\n\n${note}${text}\n`);
 
-  // a failed sync (network, API, locked stack) keeps the job in pr_review; feedback-<k>.md stays and is overwritten by the retry
-  const sync = await syncStack(project, job, opts).catch((e: unknown) => {
-    if (e instanceof StackError) throw blocked(`gh stack sync failed: ${e.message}. Nothing changed; check the connection and the stack (gh stack view), then send the feedback again`);
-    throw e;
-  });
-  if (sync.status === "conflict") {
-    throw blocked(`gh stack sync stopped on a conflict (the rebase was aborted); resolve it in the worktrees of ${job.id} by hand, then send the feedback again`);
-  }
-  if (sync.status === "diverged") {
-    throw blocked(`the local and remote stacks of ${job.id} have diverged (gh stack sync changed nothing); fix the branches by hand (compare each branch with its remote), then send the feedback again`);
+  if (!local) {
+    // a failed sync (network, API, locked stack) keeps the job in pr_review; feedback-<k>.md stays and is overwritten by the retry
+    const sync = await syncStack(project, job, opts).catch((e: unknown) => {
+      if (e instanceof StackError) throw blocked(`gh stack sync failed: ${e.message}. Nothing changed; check the connection and the stack (gh stack view), then send the feedback again`);
+      throw e;
+    });
+    if (sync.status === "conflict") {
+      throw blocked(`gh stack sync stopped on a conflict (the rebase was aborted); resolve it in the worktrees of ${job.id} by hand, then send the feedback again`);
+    }
+    if (sync.status === "diverged") {
+      throw blocked(`the local and remote stacks of ${job.id} have diverged (gh stack sync changed nothing); fix the branches by hand (compare each branch with its remote), then send the feedback again`);
+    }
   }
   await rebaseOpenOntoBase(project, job);
 
   const after = await updateJob(project, job.id, (j) => {
-    if (j.state !== "pr_review") throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
-    return { ...transition(j, "building", {}), round: 0, extraReviewRounds: 0, feedbackCycle: k, pendingFeedback: true, pendingFixes: [], slices: j.slices.map((s) => (s.state === "merged" ? s : { ...s, attempt: 0 })) };
+    if (j.state !== (local ? "done" : "pr_review")) throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
+    return { ...transition(j, "building", { localFeedback: local }), round: 0, extraReviewRounds: 0, feedbackCycle: k, pendingFeedback: true, pendingFixes: [], slices: j.slices.map((s) => (s.state === "merged" ? s : { ...s, attempt: 0 })) };
   });
-  await appendFile(join(jobDir(project, job.id), "ledger.md"), `\n## Feedback ${k}\n\nThe user sent feedback after the PRs were opened: ${join(jobDir(project, job.id), `feedback-${k}.md`)}\n`);
+  await appendFile(join(jobDir(project, job.id), "ledger.md"), `\n## Feedback ${k}\n\nThe user sent feedback ${local ? "after the job finished locally" : "after the PRs were opened"}: ${join(jobDir(project, job.id), `feedback-${k}.md`)}\n`);
   return { job: after, k, refresh: refreshed, routedTo };
 }
 

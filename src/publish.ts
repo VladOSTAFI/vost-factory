@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
+import { join } from "node:path";
 import { loadConfig } from "./config.js";
 import { blocked, refused } from "./errors.js";
 import { run } from "./exec.js";
@@ -6,7 +8,7 @@ import { gateValid } from "./gate.js";
 import { gitOut } from "./git.js";
 import { blockJob } from "./job/blocking.js";
 import type { Job, Slice } from "./job/schema.js";
-import { resolveJob, updateJob } from "./job/store.js";
+import { jobDir, resolveJob, updateJob } from "./job/store.js";
 import { transition } from "./job/transitions.js";
 import type { Project } from "./paths.js";
 import { prBody, prTitle } from "./prBody.js";
@@ -112,6 +114,8 @@ async function submit(project: Project, job: Job, dir: string, opts: StackOpts, 
  */
 export async function publish(project: Project, found: Job, opts: StackOpts = {}): Promise<Job> {
   const job = await resolveJob(project, found.id);
+  // read now, not frozen per job: a user whose github job is blocked at publishing can switch to local and answer
+  if ((await loadConfig(project)).config.publish === "local") return publishLocal(project, job);
   await preconditions(project, job);
   const slices = ordered(job);
   const dir = worktreePath(project, slices[0]!);
@@ -160,6 +164,31 @@ export async function publish(project: Project, found: Job, opts: StackOpts = {}
   }
   await verify(job, slices, dir, opts);
   return updateJob(project, job.id, (j) => transition(j, "pr_review", { prsOpen: true }));
+}
+
+/**
+ * publishing -> done without GitHub (`publish: "local"`). The same preconditions as `publish`, then every open slice's
+ * branch must exist locally at its recorded head and the branches must form the stack (each parent is the head of
+ * the branch below). The branches are listed in the ledger; nothing is pushed and `gh` is never run. Branches and
+ * worktrees stay, so feedback can reopen the job cheaply.
+ */
+export async function publishLocal(project: Project, found: Job): Promise<Job> {
+  const job = await resolveJob(project, found.id);
+  await preconditions(project, job);
+  const slices = ordered(job);
+  const problems: string[] = [];
+  for (const [i, s] of slices.entries()) {
+    const tip = await gitOut(project.root, ["rev-parse", "--verify", "--quiet", `refs/heads/${s.branch}`]);
+    if (tip !== s.headCommit) problems.push(`branch ${s.branch} ${tip ? `is at ${tip.slice(0, 10)}, not at the recorded ${(s.headCommit ?? "?").slice(0, 10)}` : "does not exist"}`);
+    const lower = slices[i - 1];
+    if (lower && s.parentCommit !== lower.headCommit) problems.push(`slice ${s.n} (${s.branch}) does not sit on the head of slice ${lower.n} (${lower.branch})`);
+  }
+  if (problems.length > 0) throw refused(`the branches of job ${job.id} do not match the recorded stack: ${problems.join("; ")}`);
+  await appendFile(
+    join(jobDir(project, job.id), "ledger.md"),
+    `\n## Finished locally\n\nNothing was pushed and no pull request was opened. The branches, bottom first:\n\n${slices.map((s) => `- ${s.branch} (slice ${s.n}, ${s.headCommit})`).join("\n")}\n`,
+  );
+  return updateJob(project, job.id, (j) => transition(j, "done", { localPublished: true }));
 }
 
 async function verify(job: Job, slices: Slice[], dir: string, opts: StackOpts): Promise<void> {
