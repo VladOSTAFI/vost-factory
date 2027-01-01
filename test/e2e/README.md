@@ -29,6 +29,17 @@ The sandbox clone must have `main` checked out, equal to `origin/main`, with no 
 - each slice has its own worktree;
 - the main checkout is on the same commit with no changes.
 
+## Checking the orchestrator's reads
+
+A full run must not make the orchestrator or a slice-lead read plugin files or `plan.md`. To verify it, run a real job through `/vost:run` (not this script, which drives the CLI by hand), then find the transcripts of the session and of its subagents under `~/.claude/projects/<project>/` and search the `Read` tool calls:
+
+```
+grep -h '"name":"Read"' ~/.claude/projects/<project>/<session>.jsonl ~/.claude/projects/<project>/<session>/subagents/agent-*.jsonl \
+  | grep -E 'plan\.md|CLAUDE_PLUGIN_ROOT|/plugins/(cache|marketplaces)/'
+```
+
+The output must be empty for the session transcript and for every `slice-lead` transcript (the `agentType` is in the `agent-<id>.meta.json` next to it). Reads of the brief, of source files in the worktree and of the job's own documents are fine for slice agents. Also check that no tool result in the run says permission was denied for a plugin file.
+
 `fixture/` holds the seed project, the factory config, the design and plan (the plan has a `{{RUN}}` placeholder that makes branch names unique per run), and the files each slice commits (`src-csv.mjs.tpl` goes to `src/csv.mjs`).
 
 Because `gh stack` could not be run when the CLI was written (see the S5 notes), the first run is also the check of its real behaviour: `gh stack init`, `submit --auto` and the shape of `gh stack view --json`.
