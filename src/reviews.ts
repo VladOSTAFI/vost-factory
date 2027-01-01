@@ -33,8 +33,9 @@ export const reviewsDir = (project: Project, job: Job, round: number) =>
 /** Slices still open: not merged on GitHub. */
 export const openSlices = (job: Job) => [...job.slices].filter((s) => s.state !== "merged").sort((a, b) => a.n - b.n);
 
-/** The code reviewer always; security and ui when any slice marks that surface. */
+/** The reviewers recorded by `review-start`; for a job from 1.2.0 already in review: the code reviewer, plus security and ui when any slice marks that surface. */
 export function selectReviewers(job: Job): ReviewerName[] {
+  if (job.reviewers !== null) return job.reviewers.map((r) => r.name);
   const surfaces = new Set(job.slices.flatMap((s) => s.surfaces));
   const names: ReviewerName[] = ["reviewer-code"];
   if (surfaces.has("security")) names.push("reviewer-security");

@@ -1,20 +1,24 @@
+import { appendFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Command } from "../cli.js";
 import { loadConfig } from "../config.js";
 import { refused, usageError } from "../errors.js";
 import { blockJob } from "../job/blocking.js";
 import { gateValid } from "../gate.js";
 import type { Job } from "../job/schema.js";
-import { resolveJob, updateJob } from "../job/store.js";
+import { jobDir, resolveJob, updateJob } from "../job/store.js";
 import { transition } from "../job/transitions.js";
 import { findProject, type Project } from "../paths.js";
 import { needsRestack } from "../restack.js";
+import { chooseReviewers, stackDiff } from "../reviewRules.js";
+import { reviewRound } from "../reviews.js";
 import { describeDirt, dirtyEntries } from "../worktreeClean.js";
 
 /** building -> reviewing, only when no fix is pending, the stack is consistent and every slice has a valid gate PASS. */
 export async function startReview(project: Project, found: Job): Promise<Job> {
   const job = await resolveJob(project, found.id);
   if (job.state !== "building") throw refused(`job ${job.id} is in state ${job.state}, not building`);
-  const { sha256, gateSha256 } = await loadConfig(project);
+  const { config, sha256, gateSha256 } = await loadConfig(project);
   const stale = job.slices.filter((s) => s.state !== "merged").filter((s) => s.state !== "passed" || !gateValid(s, gateSha256, sha256)).map((s) => s.n);
   if (stale.length > 0) throw refused(`no review starts while slice(s) ${stale.join(", ")} have no valid gate PASS for their current commit (stale or not gated)`);
   if (job.pendingFixes.length > 0) throw refused(`slice(s) ${job.pendingFixes.join(", ")} still have review findings to fix`);
@@ -30,7 +34,11 @@ export async function startReview(project: Project, found: Job): Promise<Job> {
       "These files were left before the review, by a check or by hand: remove or gitignore them, then answer with `/vost:answer`.",
     );
   }
-  return updateJob(project, job.id, (j) => transition(j, "reviewing", { allGatesPass: true }));
+  const reviewers = chooseReviewers(job, await stackDiff(project, job), config).map((r) => ({ ...r, carried: false }));
+  const updated = await updateJob(project, job.id, (j) => ({ ...transition(j, "reviewing", { allGatesPass: true }), reviewers }));
+  const lines = reviewers.map((r) => `- ${r.name}: ${r.reasons.join("; ")}`).join("\n");
+  await appendFile(join(jobDir(project, job.id), "ledger.md"), `\n## Review round ${reviewRound(job)}: reviewers\n\n${lines}\n`);
+  return updated;
 }
 
 export const reviewStartCommand: Command = {

@@ -1,0 +1,161 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { startReview } from "../src/commands/review-start.js";
+import { loadConfig, parseConfig } from "../src/config.js";
+import { gate } from "../src/gate.js";
+import { updateJob } from "../src/job/store.js";
+import { BUILTIN_RULES, chooseReviewers, matchRules, stackDiff, type DiffFacts } from "../src/reviewRules.js";
+import { selectReviewers } from "../src/reviews.js";
+import { prepareSlice, worktreePath } from "../src/worktrees.js";
+import { baseConfig, cleanupAfterEach, makeProject } from "./factory.js";
+import { git } from "./helpers.js";
+
+cleanupAfterEach();
+
+const facts = (path: string, ...added: string[]): DiffFacts => ({ files: [{ path, added }] });
+
+/** One slice with one commit that writes `files`, gated, ready for review-start. */
+async function built(files: Record<string, string>, surfaces: ("security" | "ui")[] = [], config: Record<string, unknown> = baseConfig()) {
+  const t = await makeProject(config, 1);
+  await updateJob(t.project, t.job.id, (j) => ({ ...j, slices: j.slices.map((s) => ({ ...s, surfaces })) }));
+  await prepareSlice(t.project, await t.reload(), 1);
+  const dir = worktreePath(t.project, (await t.reload()).slices[0]!);
+  for (const [f, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    writeFileSync(join(dir, f), body);
+  }
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "work");
+  expect((await gate(t.project, await t.reload(), 1)).verdict).toBe("pass");
+  return t;
+}
+
+const reviewersOf = async (t: Awaited<ReturnType<typeof built>>) => {
+  const job = await t.reload();
+  const { config } = await loadConfig(t.project);
+  return chooseReviewers(job, await stackDiff(t.project, job), config);
+};
+
+describe("built-in rules", () => {
+  const security: [string, string, string, string[]][] = [
+    ["path auth", "src/auth/callback.ts", "path auth", []],
+    ["path login", "web/login.ts", "path login", []],
+    ["path session", "src/session/store.ts", "path session", []],
+    ["path permission", "src/permissions.ts", "path permission", []],
+    ["path acl", "src/acl/rules.ts", "path acl", []],
+    ["path middleware", "src/middleware.ts", "path middleware", []],
+    ["path *.sql", "db/schema.sql", "path *.sql", []],
+    ["path migrations/", "db/migrations/001.ts", "path migrations/", []],
+    ["path .env*", ".env.production", "path .env*", []],
+    ["path secrets", "config/secrets.yml", "path secrets", []],
+    ["redirect(", "a.ts", "redirect(", ["return redirect(url)"]],
+    ["res.redirect", "a.ts", "res.redirect", ["res.redirect(req.query.next)"]],
+    ["location.href", "a.ts", "location.href", ["location.href = x"]],
+    ["window.location", "a.ts", "window.location", ["window.location.assign(x)"]],
+    ["new URL( with a request value", "a.ts", "new URL( with a request value", ["new URL(req.query.u)"]],
+    ["postMessage", "a.ts", "postMessage", ["win.postMessage(m, '*')"]],
+    ['addEventListener("message"', "a.ts", 'addEventListener("message"', ['window.addEventListener("message", h)']],
+    ["document.cookie", "a.ts", "document.cookie", ["document.cookie = 'a=1'"]],
+    ["Set-Cookie", "a.ts", "Set-Cookie", ["res.setHeader('Set-Cookie', c)"]],
+    ["cookie", "a.ts", "cookie", ["const cookie = read()"]],
+    ["jwt", "a.ts", "jwt", ["const t = jwt.sign(p)"]],
+    ["bcrypt", "a.ts", "bcrypt", ["await bcrypt.hash(pw)"]],
+    ["crypto", "a.ts", "crypto", ["crypto.randomBytes(8)"]],
+    ["SQL in a string", "a.ts", "SQL in a string", ['db.query("SELECT id FROM users WHERE a = " + x)']],
+    ["SQL in a string", "a.ts", "SQL in a string", ["q = `delete from users`"]],
+    ["exec(/spawn(", "a.ts", "exec(/spawn(", ["spawn(cmd, args)"]],
+    ["path.join( with req.", "a.ts", "path.join( with req.", ["path.join(root, req.params.f)"]],
+    ["readFile( with a request value", "a.ts", "readFile( with a request value", ["readFile(request.file)"]],
+    ["dangerouslySetInnerHTML", "a.tsx", "dangerouslySetInnerHTML", ["<div dangerouslySetInnerHTML={x} />"]],
+    ["innerHTML", "a.ts", "innerHTML", ["el.innerHTML = x"]],
+    ["eval(", "a.ts", "eval(", ["eval(code)"]],
+    ["secret-like token", "a.ts", "secret-like token", ['const apiKey = "abcd1234efgh5678ijkl"']],
+    ["secret-like token", "a.ts", "secret-like token", ["k = AKIAABCDEFGHIJKLMNOP"]],
+  ];
+  it.each(security)("security: %s", (name, path, rule, lines) => {
+    expect(matchRules(facts(path, ...lines), BUILTIN_RULES.security)).toContain(`diff: ${rule} in ${path}`);
+    expect(name).toBeTruthy();
+  });
+
+  it("every built-in security rule has a case above", () => {
+    expect(new Set(security.map((c) => c[2]))).toEqual(new Set(BUILTIN_RULES.security.map((r) => r.name)));
+  });
+
+  const ui = ["a.tsx", "a.jsx", "a.vue", "a.svelte", "a.css", "a.scss", "a.html", "app/templates/x.txt", "src/components/x.ts"];
+  it.each(ui)("ui: %s", (path) => {
+    expect(matchRules(facts(path), BUILTIN_RULES.ui)).toHaveLength(1);
+  });
+  it("every built-in ui rule has a case above", () => {
+    expect(BUILTIN_RULES.ui).toHaveLength(ui.length);
+  });
+
+  it("does not select on unrelated changes", () => {
+    expect(matchRules(facts("src/server/db.ts", "const x = 1"), [...BUILTIN_RULES.security, ...BUILTIN_RULES.ui])).toEqual([]);
+  });
+});
+
+describe("matchRules", () => {
+  it("with paths and a pattern, the line must be in a matching file", () => {
+    const rule = { name: "r", paths: ["src/a/**"], pattern: "foo" };
+    const diff: DiffFacts = { files: [{ path: "src/a/x.ts", added: ["foo"] }, { path: "src/b/y.ts", added: ["foo"] }, { path: "src/a/z.ts", added: ["bar"] }] };
+    expect(matchRules(diff, [rule])).toEqual(["diff: r in src/a/x.ts"]);
+  });
+
+  it("matches per added line and handles a 50 000-character line in under a second", () => {
+    const long = "x".repeat(50_000);
+    const diff = facts("a.ts", long, `${"SELECT ".repeat(7000)}`, `${"readFile(".repeat(5500)}`, `${"(".repeat(50_000)}`);
+    const start = Date.now();
+    matchRules(diff, [...BUILTIN_RULES.security, ...BUILTIN_RULES.ui]);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it("an invalid regular expression in the config fails validation", () => {
+    expect(() => parseConfig(baseConfig({ reviewRules: { ui: [{ name: "bad", pattern: "(" }] } }))).toThrow(/pattern/);
+  });
+});
+
+describe("review-start chooses the reviewers", () => {
+  it("a 3-line redirect change with no plan mark selects reviewer-security and records the reason", async () => {
+    const t = await built({ "src/routes/next.ts": "a\nres.redirect(req.query.next)\nb\n" });
+    const job = await startReview(t.project, await t.reload());
+    expect(job.state).toBe("reviewing");
+    expect(job.reviewers!.map((r) => r.name)).toEqual(["reviewer-code", "reviewer-security"]);
+    const security = job.reviewers!.find((r) => r.name === "reviewer-security")!;
+    expect(security.reasons.join("\n")).toContain("res.redirect");
+    expect(security.reasons).toContain("diff: res.redirect in src/routes/next.ts");
+    expect(job.reviewers![0]).toEqual({ name: "reviewer-code", reasons: ["always"], carried: false });
+    expect(selectReviewers(job)).toEqual(["reviewer-code", "reviewer-security"]);
+    const ledger = readFileSync(join(t.project.jobsDir, t.job.id, "ledger.md"), "utf8");
+    expect(ledger).toContain("## Review round 1: reviewers");
+    expect(ledger).toContain("- reviewer-security: diff: redirect( in src/routes/next.ts");
+  });
+
+  it("a backend-only change selects no reviewer-ui, but a plan ui mark still does", async () => {
+    const plain = await built({ "src/server/db.ts": "export const x = 1;\n" });
+    expect((await reviewersOf(plain)).map((r) => r.name)).toEqual(["reviewer-code"]);
+    const marked = await built({ "src/server/db.ts": "export const x = 1;\n" }, ["ui"]);
+    const chosen = await reviewersOf(marked);
+    expect(chosen.map((r) => r.name)).toEqual(["reviewer-code", "reviewer-ui"]);
+    expect(chosen[1]!.reasons).toEqual(["plan marks ui on slice 1"]);
+  });
+
+  it("a plan mark and a diff match are joined in one reason list", async () => {
+    const t = await built({ "src/auth/a.ts": "x\n" }, ["security"]);
+    expect((await reviewersOf(t)).find((r) => r.name === "reviewer-security")!.reasons).toEqual(["plan marks security on slice 1", "diff: path auth in src/auth/a.ts"]);
+  });
+
+  it("a config rule adds reviewer-ui for a .twig change", async () => {
+    const t = await built({ "views/page.twig": "<p>hi</p>\n" }, [], baseConfig({ reviewRules: { ui: [{ name: "twig", paths: ["**/*.twig"] }] } }));
+    const job = await startReview(t.project, await t.reload());
+    expect(job.reviewers!.find((r) => r.name === "reviewer-ui")!.reasons).toEqual(["diff: twig in views/page.twig"]);
+  });
+
+  it("a job from 1.2.0 (reviewers null) keeps the plan-only selection", async () => {
+    const t = await built({ "src/routes/next.ts": "res.redirect(req.query.next)\n" }, ["ui"]);
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, state: "reviewing" }));
+    const job = await t.reload();
+    expect(job.reviewers).toBeNull();
+    expect(selectReviewers(job)).toEqual(["reviewer-code", "reviewer-ui"]);
+  });
+});
