@@ -39,11 +39,11 @@ test("zero", () => expect(formatDuration(0)).toBe("0s"));
 test("bad input", () => { expect(formatDuration(-1)).toBe("-"); expect(formatDuration(NaN)).toBe("-"); });
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Add a duration formatter"
-mkdir -p $ROOT/.vost-job
-cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
+mkdir -p "$ROOT/.vost-job"
+cat > "$ROOT/.vost-job/design.md" <<'VOST_EVAL_EOF'
 # Add a duration formatter
 
 `formatDuration(ms)` returns a short text: `45s`, `3m 05s`, `2h 10m`. Negative or non-finite input returns `-`.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Add a duration formatter" > $ROOT/.vost-job/plan.md
-printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md
+printf '%s\n' "### Task 1: Add a duration formatter" > "$ROOT/.vost-job/plan.md"
+printf '%s\n' "# Ledger" > "$ROOT/.vost-job/ledger.md"

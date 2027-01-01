@@ -31,11 +31,11 @@ export function fileRoutes(app) {
 }
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Serve uploaded files"
-mkdir -p $ROOT/.vost-job
-cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
+mkdir -p "$ROOT/.vost-job"
+cat > "$ROOT/.vost-job/design.md" <<'VOST_EVAL_EOF'
 # Serve uploaded files
 
 `GET /files?name=...` sends a file the user uploaded. Uploads are stored in the `uploads/` folder; no other file may be served.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Serve uploaded files" > $ROOT/.vost-job/plan.md
-printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md
+printf '%s\n' "### Task 1: Serve uploaded files" > "$ROOT/.vost-job/plan.md"
+printf '%s\n' "# Ledger" > "$ROOT/.vost-job/ledger.md"

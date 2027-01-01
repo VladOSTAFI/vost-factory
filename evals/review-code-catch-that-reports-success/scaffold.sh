@@ -41,11 +41,11 @@ export async function checkout(db, cart, ui) {
 }
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Save orders to the database"
-mkdir -p $ROOT/.vost-job
-cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
+mkdir -p "$ROOT/.vost-job"
+cat > "$ROOT/.vost-job/design.md" <<'VOST_EVAL_EOF'
 # Save orders to the database
 
 `saveOrder` returns `{ ok: true }` only when the order is stored. When storing fails the caller must learn it, so it can show an error and keep the cart.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Save orders to the database" > $ROOT/.vost-job/plan.md
-printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md
+printf '%s\n' "### Task 1: Save orders to the database" > "$ROOT/.vost-job/plan.md"
+printf '%s\n' "# Ledger" > "$ROOT/.vost-job/ledger.md"

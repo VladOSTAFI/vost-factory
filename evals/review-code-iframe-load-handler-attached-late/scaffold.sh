@@ -31,11 +31,11 @@ export async function mountWidget(host, url) {
 }
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Embed the partner widget with a fallback link"
-mkdir -p $ROOT/.vost-job
-cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
+mkdir -p "$ROOT/.vost-job"
+cat > "$ROOT/.vost-job/design.md" <<'VOST_EVAL_EOF'
 # Embed the partner widget with a fallback link
 
 Show the partner widget in an iframe. If the widget has not loaded after 5 seconds, replace it with a plain link to the widget page. The fallback must never show when the widget loaded.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Embed the partner widget with a fallback link" > $ROOT/.vost-job/plan.md
-printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md
+printf '%s\n' "### Task 1: Embed the partner widget with a fallback link" > "$ROOT/.vost-job/plan.md"
+printf '%s\n' "# Ledger" > "$ROOT/.vost-job/ledger.md"

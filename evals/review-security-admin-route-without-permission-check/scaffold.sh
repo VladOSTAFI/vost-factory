@@ -35,11 +35,11 @@ export function adminRoutes(app, db) {
 }
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Add role management to the admin API"
-mkdir -p $ROOT/.vost-job
-cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
+mkdir -p "$ROOT/.vost-job"
+cat > "$ROOT/.vost-job/design.md" <<'VOST_EVAL_EOF'
 # Add role management to the admin API
 
 Admins can list users, change a user's role and delete a user. Every /admin route requires the admin role.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Add role management to the admin API" > $ROOT/.vost-job/plan.md
-printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md
+printf '%s\n' "### Task 1: Add role management to the admin API" > "$ROOT/.vost-job/plan.md"
+printf '%s\n' "# Ledger" > "$ROOT/.vost-job/ledger.md"

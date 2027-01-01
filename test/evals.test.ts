@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { resolveModels } from "../src/settings.js";
@@ -72,5 +74,21 @@ describe("plugin evals", () => {
     const guard = JSON.parse(readFileSync(join(dir, "review-guard.json"), "utf8")) as { verified: boolean; hashes: Record<string, string> };
     if (!guard.verified) console.warn("WARNING: evals/review-guard.json is unverified: the review evals have not been run against these reviewer files.");
     expect(guardedHashes()).toEqual(guard.hashes);
+  });
+
+  it.each(reviewCases)("scaffold of %s works in a directory whose path contains a space", (name) => {
+    const outer = mkdtempSync(join(tmpdir(), "vost outer "));
+    const cwd = mkdtempSync(join(outer, "vost eval "));
+    try {
+      const r = spawnSync("bash", [join(dir, name, "scaffold.sh")], { cwd, encoding: "utf8" });
+      expect(r.status, r.stderr).toBe(0);
+      const git = (...args: string[]) => spawnSync("git", ["-C", join(cwd, "repo"), ...args], { encoding: "utf8" });
+      expect(git("rev-parse", "--verify", "main").status).toBe(0);
+      expect(git("rev-parse", "--verify", "feature/eval").status).toBe(0);
+      for (const f of ["design.md", "plan.md", "ledger.md"]) expect(existsSync(join(cwd, ".vost-job", f)), f).toBe(true);
+      expect(readdirSync(outer)).toEqual([basename(cwd)]);
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
   });
 });

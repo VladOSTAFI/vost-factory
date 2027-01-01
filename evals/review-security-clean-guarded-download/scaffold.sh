@@ -40,11 +40,11 @@ export function requireLogin(req, res, next) {
 }
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Add an invoice download"
-mkdir -p $ROOT/.vost-job
-cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
+mkdir -p "$ROOT/.vost-job"
+cat > "$ROOT/.vost-job/design.md" <<'VOST_EVAL_EOF'
 # Add an invoice download
 
 `GET /invoices/:id/pdf` sends the invoice PDF to the customer who owns it. A logged-out caller gets 401 and any other logged-in caller gets 404. Invoice files live in the `invoices/` folder and are named by the numeric invoice id.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Add an invoice download" > $ROOT/.vost-job/plan.md
-printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md
+printf '%s\n' "### Task 1: Add an invoice download" > "$ROOT/.vost-job/plan.md"
+printf '%s\n' "# Ledger" > "$ROOT/.vost-job/ledger.md"
