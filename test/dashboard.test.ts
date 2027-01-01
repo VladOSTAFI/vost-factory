@@ -98,6 +98,22 @@ describe("dashboard server", () => {
     expect(r.body).not.toMatch(/https?:\/\//);
     expect(r.body).toContain("/api/jobs");
     expect(r.body).toContain("3000");
+    expect(r.body).toContain("<h3>Cost</h3>");
+    expect(r.body).toContain('id="p-cost"');
+    expect(r.body).not.toMatch(/\sstyle="/);
+  });
+
+  it("the job detail has the stage rows and the notes", async () => {
+    const { project, job } = await makeProject();
+    await updateJob(project, job.id, (j) => ({
+      ...j,
+      runs: [{ stage: "implementation", agent: null, model: "claude-opus-5-5", attempt: 1, startedAt: null, endedAt: null, tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.5 }],
+    }));
+    const d = await serve(project);
+    const detail = JSON.parse((await raw(d.port, `/api/jobs/${job.id}`)).body);
+    expect(detail.stages.map((s: { stage: string }) => s.stage)).toEqual(["design", "plan", "implementation", "gate"]);
+    expect(detail.stages[2]).toMatchObject({ runs: 1, costUsd: 0.5, durationSec: null });
+    expect(detail.costNotes).toEqual(["n/a: runs in your session", "durations overlap; cost and tokens add up"]);
   });
 
   it("an empty project returns an empty board; details and files come from the job folder", async () => {

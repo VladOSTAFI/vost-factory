@@ -4,6 +4,8 @@ import { lstat, open, readdir } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { gateSeconds, stageRows } from "../cost.js";
+import { COST_NOTES } from "../costText.js";
 import { localBranches, waitingFor } from "../commands/status.js";
 import { JOB_ID, type Job } from "../job/schema.js";
 import { jobDir, readJob } from "../job/store.js";
@@ -130,6 +132,8 @@ async function details(project: Project, job: Job, now: Date) {
       pr: s.pr && /^https?:\/\//i.test(s.pr.url) ? s.pr.url : null,
       prNumber: s.pr?.number ?? null,
     })),
+    stages: stageRows(job, await gateSeconds(project, job)),
+    costNotes: COST_NOTES,
     sections,
   };
 }

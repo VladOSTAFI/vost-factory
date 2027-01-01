@@ -166,7 +166,7 @@ function stageOf(prompt: string, agent: string | null): Stage {
 }
 
 /** Seconds the gate checks of the job took, from slices/<n>/gate-<k>.json. */
-async function gateSeconds(project: Project, job: Job): Promise<number> {
+export async function gateSeconds(project: Project, job: Job): Promise<number> {
   let total = 0;
   const base = join(jobDir(project, job.id), "slices");
   for (const n of await readdir(base).catch(() => [] as string[])) {
@@ -185,7 +185,7 @@ async function gateSeconds(project: Project, job: Job): Promise<number> {
 
 type RunAcc = { run: Run; raw: number | null };
 
-function stageRows(accs: RunAcc[], gateSec: number): { stages: StageRow[]; total: number | null } {
+function buildRows(accs: RunAcc[], gateSec: number): { stages: StageRow[]; total: number | null } {
   const rows: StageRow[] = [];
   let total = 0;
   let unknown = accs.length === 0;
@@ -216,6 +216,9 @@ function stageRows(accs: RunAcc[], gateSec: number): { stages: StageRow[]; total
   }
   return { stages: rows, total: unknown ? null : round6(total) };
 }
+
+/** The stage rows of a job from its saved runs (no transcripts read); the gate row shows `gateSec`. */
+export const stageRows = (job: Job, gateSec = 0): StageRow[] => buildRows(job.runs.map((run) => ({ run, raw: run.costUsd })), gateSec).stages;
 
 const duration = (r: Run): number | null => {
   if (r.startedAt === null || r.endedAt === null) return null;
@@ -278,7 +281,7 @@ export async function jobRuns(project: Project, jobs: Job[], opts: CostOpts = {}
   const out = new Map<string, JobCost>();
   for (const j of jobs) {
     const { accs } = state.get(j.id)!;
-    const { stages, total } = stageRows(accs, await gateSeconds(project, j));
+    const { stages, total } = buildRows(accs, await gateSeconds(project, j));
     out.set(j.id, { total, runs: accs.map((a) => a.run), stages });
   }
   return out;

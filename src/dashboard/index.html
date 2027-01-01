@@ -291,6 +291,13 @@ a { color: var(--text-brand); text-underline-offset: 2px; }
 .doc th { text-align: left; font-weight: 500; color: var(--text-muted); padding: 8px; border-bottom: 1px solid var(--border-default); }
 .doc td { padding: 8px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
 .doc tr:hover td { background: var(--row-hover); }
+.cost-wrap { overflow-x: auto; }
+.cost-table { border-collapse: collapse; width: 100%; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.cost-table th { text-align: left; font-weight: 600; color: var(--text-muted); padding: 6px 8px; border-bottom: 1px solid var(--border-default); white-space: nowrap; }
+.cost-table td { padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+.cost-table td.num, .cost-table th.num { text-align: right; }
+.cost-table td.muted { color: var(--text-muted); }
+.cost-notes { margin: 0; font-size: 12px; line-height: 16px; color: var(--text-muted); }
 .doc td.when { font-family: var(--font-mono); color: var(--text-muted); white-space: nowrap; }
 .doc hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 1em 0; }
 .muted { color: var(--text-muted); }
@@ -358,6 +365,11 @@ a { color: var(--text-brand); text-underline-offset: 2px; }
       <section class="panel-section" id="p-slices-sec">
         <h3>Slices <span class="n" id="p-slices-n"></span></h3>
         <ol class="steps" id="p-slices"></ol>
+      </section>
+      <section class="panel-section" id="p-cost-sec">
+        <h3>Cost</h3>
+        <div class="cost-wrap" id="p-cost"></div>
+        <p class="cost-notes" id="p-cost-notes"></p>
       </section>
       <section class="panel-section" id="p-docs-sec">
         <div class="tabs" role="tablist" aria-label="Job files" id="p-tabs"></div>
@@ -570,6 +582,49 @@ a { color: var(--text-brand); text-underline-offset: 2px; }
       li.appendChild(body);
       list.appendChild(li);
     });
+
+    // cost by stage
+    var costBox = $("p-cost");
+    costBox.replaceChildren();
+    $("p-cost-sec").hidden = !d.stages || d.stages.length === 0;
+    if (d.stages && d.stages.length) {
+      var na = "n/a";
+      var tokText = function (n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n); };
+      var durText = function (s) {
+        if (s === null) return na;
+        if (s < 60) return Math.round(s * 10) / 10 + "s";
+        var mm = Math.floor(s / 60);
+        return mm < 60 ? mm + "m " + Math.round(s % 60) + "s" : Math.floor(mm / 60) + "h " + (mm % 60) + "m";
+      };
+      var table = el("table", "cost-table");
+      var thead = el("thead");
+      var hr = el("tr");
+      ["Stage", "Runs", "Model(s)", "Duration", "Tokens", "Cost"].forEach(function (h, i) {
+        var th = el("th", i === 1 || i >= 3 ? "num" : "", h);
+        th.scope = "col";
+        hr.appendChild(th);
+      });
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      var tbody = el("tbody");
+      d.stages.forEach(function (r) {
+        var session = r.stage === "design" || r.stage === "plan";
+        var none = r.runs === 0;
+        var tk = r.tokens.input + r.tokens.output + r.tokens.cacheRead + r.tokens.cacheWrite;
+        var cells = session
+          ? [r.stage, "-", d.costNotes[0], na, na, na]
+          : [r.stage, String(r.runs), r.models.join(", ") || na, durText(r.durationSec), none ? na : tokText(tk), none || r.costUsd === null ? na : "$" + r.costUsd.toFixed(2)];
+        var tr = el("tr");
+        cells.forEach(function (c, i) {
+          var td = el("td", (i === 1 || i >= 3 ? "num" : "") + (c === na || session && i === 2 ? " muted" : ""), c);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      costBox.appendChild(table);
+      $("p-cost-notes").textContent = d.costNotes[1];
+    }
 
     // documents as tabs
     var docs = d.sections.filter(function (s) { return s.title !== "Blocked"; });

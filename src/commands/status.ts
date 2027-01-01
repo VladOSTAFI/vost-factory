@@ -1,3 +1,5 @@
+import { gateSeconds, stageRows } from "../cost.js";
+import { COST_NOTES, stageTable } from "../costText.js";
 import type { Command } from "../cli.js";
 import { approvalsValid } from "../job/approvals.js";
 import type { Job } from "../job/schema.js";
@@ -39,8 +41,9 @@ export const statusCommand: Command = {
       const [job] = await refreshJobs(project, [await resolveJob(project, ref)], (w) => ctx.err(`vost: warning: ${w}\n`));
       if (!job) return 0;
       const valid = await approvalsValid(job, project);
+      const stages = stageRows(job, await gateSeconds(project, job));
       if (ctx.json) {
-        ctx.out(`${JSON.stringify({ ...job, approvalsValid: valid, waitingFor: waitingFor(job) || null, branches: localBranches(job) }, null, 2)}\n`);
+        ctx.out(`${JSON.stringify({ ...job, approvalsValid: valid, waitingFor: waitingFor(job) || null, branches: localBranches(job), stages, notes: COST_NOTES }, null, 2)}\n`);
         return 0;
       }
       ctx.out(`${job.id}  ${stateText(job)}${job.resumeState ? ` (was ${job.resumeState})` : ""}\n${job.title}\n`);
@@ -50,6 +53,7 @@ export const statusCommand: Command = {
       }
       const branches = localBranches(job);
       if (branches.length > 0) ctx.out(`branches (local, not pushed), bottom first:\n${branches.map((b) => `  ${b}\n`).join("")}`);
+      ctx.out(`cost by stage:\n${stageTable(stages, "  ")}`);
       const w = waitingFor(job);
       if (w) ctx.out(`waiting for you: ${w}\n`);
       const left = leftoverWorktrees(project, job);
