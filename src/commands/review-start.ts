@@ -1,12 +1,14 @@
 import type { Command } from "../cli.js";
 import { loadConfig } from "../config.js";
 import { refused, usageError } from "../errors.js";
+import { blockJob } from "../job/blocking.js";
 import { gateValid } from "../gate.js";
 import type { Job } from "../job/schema.js";
 import { resolveJob, updateJob } from "../job/store.js";
 import { transition } from "../job/transitions.js";
 import { findProject, type Project } from "../paths.js";
 import { needsRestack } from "../restack.js";
+import { describeDirt, dirtyEntries } from "../worktreeClean.js";
 
 /** building -> reviewing, only when no fix is pending, the stack is consistent and every slice has a valid gate PASS. */
 export async function startReview(project: Project, found: Job): Promise<Job> {
@@ -18,6 +20,16 @@ export async function startReview(project: Project, found: Job): Promise<Job> {
   if (job.pendingFixes.length > 0) throw refused(`slice(s) ${job.pendingFixes.join(", ")} still have review findings to fix`);
   const lower = needsRestack(job);
   if (lower !== null) throw refused(`slices above slice ${lower} must be restacked first`);
+  // before the review, so files a check left behind are never blamed on a reviewer
+  const dirt = await dirtyEntries(project, job);
+  if (dirt.length > 0) {
+    return blockJob(
+      project,
+      job,
+      `The worktrees are not clean, so the final review does not start:\n\n${describeDirt(dirt)}`,
+      "These files were left before the review, by a check or by hand: remove or gitignore them, then answer with `/vost:answer`.",
+    );
+  }
   return updateJob(project, job.id, (j) => transition(j, "reviewing", { allGatesPass: true }));
 }
 
@@ -28,7 +40,7 @@ export const reviewStartCommand: Command = {
     const project = await findProject(ctx.cwd);
     const job = await startReview(project, await resolveJob(project, args[0]!));
     if (ctx.json) ctx.out(`${JSON.stringify({ id: job.id, state: job.state })}\n`);
-    else ctx.err(`${job.id}: reviewing\n`);
-    return 0;
+    else ctx.err(`${job.id}: ${job.state === "blocked" ? "blocked (worktrees not clean; see blocked.md)" : "reviewing"}\n`);
+    return job.state === "blocked" ? 4 : 0;
   },
 };

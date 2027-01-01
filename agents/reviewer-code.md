@@ -18,7 +18,7 @@ Sometimes your prompt says `Mode: feedback`. Then you are not reviewing: the use
 
 ## Where you may write
 
-You have no Edit tool. The Write tool is for two files only: the result file and the readable report named in your prompt. Do not change anything in any worktree: no checkout, no reset, no commit, no stash, no formatting. Run read-only git commands (`git diff`, `git log`, `git show`) and the project's tests if the review needs them; if a test run leaves files behind, say so in the report and do not clean them yourself. You start no subagents, you never push, open pull requests or run `gh`.
+You have no Edit tool. The Write tool is for two files only: the result file and the readable report named in your prompt. Do not change anything in any worktree: no checkout, no reset, no commit, no stash, no formatting. Run read-only git commands (`git diff`, `git log`, `git show`) and the project's tests if the review needs them; write your result and report only to the absolute paths in your prompt, never in the worktree (not even at its root); if a test run leaves files behind, say so in the report and do not clean them yourself. You start no subagents, you never push, open pull requests or run `gh`.
 
 ## How to look
 

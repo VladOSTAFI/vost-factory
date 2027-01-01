@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { afterEach } from "vitest";
 import { SliceSchema, type Job } from "../src/job/schema.js";
 import { createJob, resolveJob, updateJob } from "../src/job/store.js";
+import { fixReportPath } from "../src/next.js";
 import { findProject, type Project } from "../src/paths.js";
 import { VALID_PLAN } from "./fixtures.js";
 import { makeRepo } from "./helpers.js";
@@ -55,4 +56,12 @@ export async function makeProject(config: Record<string, unknown> = baseConfig()
   }));
   const reload = (): Promise<Job> => resolveJob(project, job.id);
   return { repo, project, job, reload };
+}
+
+/** What a fix agent leaves: its report file (fix-done requires it). */
+export function writeFixReport(project: Project, job: Job, n: number): void {
+  const slice = job.slices.find((s) => s.n === n)!;
+  const file = fixReportPath(project, job, slice);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, "# fix report\n");
 }

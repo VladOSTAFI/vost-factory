@@ -12,6 +12,7 @@ import { transition } from "./job/transitions.js";
 import type { Project } from "./paths.js";
 import { refreshJob, type RefreshResult } from "./refresh.js";
 import { describeFinding, openSlices, readReview, reviewsDir, writeFixBriefs } from "./reviews.js";
+import { describeDirt, dirtyEntries } from "./worktreeClean.js";
 import { StackError, syncStack, type StackOpts } from "./stack.js";
 import { ensureWorktree, worktreePath } from "./worktrees.js";
 
@@ -154,20 +155,31 @@ export async function startFeedback(project: Project, found: Job, text: string, 
   return { job: after, k, refresh: refreshed, routedTo };
 }
 
-export type FeedbackDone = { status: "waiting" | "ask-again" | "fix" | "blocked"; job: Job; slices: number[] };
+export type FeedbackDone = { status: "ask-again" | "fix" | "blocked"; job: Job; slices: number[] };
 
 /**
  * The second half: reads `feedback-<k>.json` (the reviewer's findings, same shape as a review result), writes a
  * fix brief for every slice named and records those slices in `pendingFixes`. Every finding is to be fixed,
- * whatever its severity. An invalid file is asked for again once; a second one, or no finding at all, blocks.
+ * whatever its severity. A missing or invalid file is asked for again once (one shared `feedback-<k>.retry` marker;
+ * this runs when the reviewer has finished); a second one, or no finding at all, blocks. Dirt in a worktree blocks
+ * before any fix brief is written: the fix agent that runs next commits everything.
  */
 export async function finishFeedback(project: Project, found: Job): Promise<FeedbackDone> {
   const job = await resolveJob(project, found.id);
   if (job.state !== "building" || !job.pendingFeedback) throw refused(`job ${job.id} has no feedback waiting to be turned into findings`);
   const k = job.feedbackCycle;
   const file = feedbackFile(project, job, k, "json");
-  if (!existsSync(file)) return { status: "waiting", job, slices: [] };
   const retry = join(jobDir(project, job.id), `feedback-${k}.retry`);
+  if (!existsSync(file)) {
+    if (existsSync(retry)) {
+      await rm(retry, { force: true });
+      const after = await blockJob(project, job, `The reviewer finished without a result file for feedback ${k} twice (expected ${file}).`, "Look at the job folder, then answer with /vost:answer to run it again.");
+      return { status: "blocked", job: after, slices: [] };
+    }
+    await writeFile(retry, "1\n");
+    await writeFile(feedbackFile(project, job, k, "feedback.md"), `# You left no result\n\nThere is no result file at ${file}.\n\nWrite it there (and only there, never in the worktree), in the agreed shape.\n`);
+    return { status: "ask-again", job, slices: [] };
+  }
   const result = await readReview(file, job);
   if ("problem" in result) {
     await rm(file, { force: true });
@@ -190,6 +202,16 @@ export async function finishFeedback(project: Project, found: Job): Promise<Feed
       job,
       `The reviewer found nothing to change for feedback ${k} (${feedbackFile(project, job, k)}).`,
       "Answer with /vost:answer to say what should change, or cancel the job.",
+    );
+    return { status: "blocked", job: after, slices: [] };
+  }
+  const dirt = await dirtyEntries(project, job);
+  if (dirt.length > 0) {
+    const after = await blockJob(
+      project,
+      job,
+      `The worktrees are not clean after the feedback review (feedback ${k}):\n\n${describeDirt(dirt)}`,
+      "Remove these files (commit nothing) and answer with `/vost:answer`; the check then runs again.",
     );
     return { status: "blocked", job: after, slices: [] };
   }

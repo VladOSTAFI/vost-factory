@@ -195,7 +195,7 @@ describe("fix loop", () => {
     const j = job(1, "reviewing", stacked({ 1: { surfaces: ["ui"] } }));
     const a = nextActions([j], cfg(), [], { ...env, reviewsDone: { [j.id]: ["reviewer-code"] } });
     expect(a).toHaveLength(1);
-    expect(a[0]).toMatchObject({ key: "review:001-job:1:reviewer-ui", agent: "vost:reviewer-ui", model: "sonnet", after: ["review-done", "001-job"] });
+    expect(a[0]).toMatchObject({ key: "review:001-job:1:reviewer-ui", agent: "vost:reviewer-ui", model: "sonnet", after: ["review-done", "001-job", "--reviewer", "reviewer-ui"] });
     if (a[0]!.kind === "agent") expect(a[0]!.prompt).toContain("/w/app/.vost/jobs/001-job/reviews/round-1/reviewer-ui.json");
     expect(nextActions([j], cfg(), [], { ...env, reviewsDone: { [j.id]: ["reviewer-code", "reviewer-ui"] } })[0]).toMatchObject({ kind: "cli", args: ["review-done", "001-job"] });
   });

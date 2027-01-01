@@ -86,6 +86,10 @@ const answerLine = (env: NextEnv, job: Job, about: string): string[] => {
   return heading ? [`The user's decision ${about} is the section "${heading}" in ${join(jobDir(env.project, job.id), "blocked.md")}: read it and follow it.`] : [];
 };
 
+/** Where the fix agent of a slice writes its report in the current round. */
+export const fixReportPath = (project: Project, job: Job, slice: Slice) =>
+  join(jobDir(project, job.id), "slices", String(slice.n), `fix-${job.feedbackCycle > 0 ? `feedback-${job.feedbackCycle}-` : ""}round-${job.round}-report.md`);
+
 /** The prompt of an agent fixing the final review's findings in one slice. */
 export function fixPrompt(env: NextEnv, job: Job, slice: Slice): string {
   const dir = jobDir(env.project, job.id);
@@ -94,10 +98,11 @@ export function fixPrompt(env: NextEnv, job: Job, slice: Slice): string {
     `Findings: ${join(reviewsDir(env.project, job, job.round), `fix-${slice.n}.md`)} (${job.feedbackCycle > 0 && job.round === 0 ? `the user's feedback ${job.feedbackCycle}` : `final review round ${job.round}`}; fix every finding listed there, nothing else)`,
     `Design: ${join(dir, "design.md")}`,
     `Plan: ${join(dir, "plan.md")}`,
-    `Report: ${join(dir, "slices", String(slice.n), `fix-${job.feedbackCycle > 0 ? `feedback-${job.feedbackCycle}-` : ""}round-${job.round}-report.md`)}`,
+    `Report: ${fixReportPath(env.project, job, slice)}`,
     ...answerLine(env, job, "about these findings"),
     "",
-    "Fix the findings test-first, in this worktree only, with new commits (no amending, no rebasing, no pushing). Commit everything: the tree must be clean when you finish. Never put the job ID in a commit message. Write the report file, then reply with one line.",
+    "Fix the findings test-first, in this worktree only, with new commits (no amending, no rebasing, no pushing). Commit everything: the tree must be clean when you finish. Never put the job ID in a commit message. Write the report file (it is required), then reply with one line.",
+    "Write your result and report only to the absolute paths above, never in the worktree.",
   ].join("\n");
 }
 
@@ -132,6 +137,7 @@ export function feedbackPrompt(env: NextEnv, job: Job): string {
     `Readable report: ${join(dir, `feedback-${k}.report.md`)}`,
     `If ${join(dir, `feedback-${k}.feedback.md`)} exists, your last result was refused for the reason it gives: read it first and write the result file again.`,
     `If ${join(dir, `feedback-${k}.json`)} already exists and is valid, do nothing more and return its verdict.`,
+    "Write your result and report only to the absolute paths above, never in the worktree.",
   ].join("\n");
 }
 
@@ -157,6 +163,7 @@ export function reviewerPrompt(env: NextEnv, job: Job, name: ReviewerName): stri
     `Readable report: ${join(rdir, `${name}.md`)}`,
     `If ${join(rdir, `${name}.feedback.md`)} exists, your last result was refused for the reason it gives: read it first and write the result file again.`,
     `If ${join(rdir, `${name}.json`)} already exists and is valid, do nothing more and return its verdict.`,
+    "Write your result and report only to the absolute paths above, never in the worktree.",
   ].join("\n");
 }
 
@@ -236,7 +243,7 @@ function reviewActions(env: NextEnv, job: Job, config: Config): Action[] {
     agent: `vost:${name}`,
     model: reviewerModel(config, name),
     prompt: reviewerPrompt(env, job, name),
-    after: ["review-done", job.id],
+    after: ["review-done", job.id, "--reviewer", name],
   }));
 }
 
