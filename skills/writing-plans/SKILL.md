@@ -203,6 +203,8 @@ The CLI refuses a plan whose branch already exists locally or on the remote, so 
 - `n`: the slice number. `title`: a short name. `branch`: the branch name from the table. `tasks`: the numbers of the `### Task N:` headings in this slice.
 - `surfaces`: `"security"` when the slice changes authentication, data handling or access, `"ui"` when it changes the user interface, else `[]`. Mark a surface only when you can name the reason: at review time the CLI also adds reviewers from the actual diff (auth and session paths, redirects, cookies, queries, markup and style files and more), so a mark is for what only you know from the plan. A mark never removes a reviewer the diff selects, and a marked surface always gets its reviewer.
 
+- `fast` (optional): `true` only for a small job that is one slice with one task and needs no slice-lead or task review (a typo, a one-line fix, a config value). The CLI refuses it on any other plan, and while `fastPath` is false in `.vost/config.json`. Propose it only when you can say why the job is small and touches nothing security-sensitive: the final review still adds every reviewer if the diff matches a security rule or exceeds `fastPathMaxLines`.
+
 Below the block, write one short paragraph per slice saying what it delivers and why it stands alone.
 
 ## Self-Review

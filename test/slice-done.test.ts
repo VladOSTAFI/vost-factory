@@ -204,3 +204,34 @@ describe("start (queued to building)", () => {
     expect(await documentFacts(p.project, await p.reload())).toBeTruthy();
   });
 });
+
+describe("the fast path", () => {
+  it("slice-done needs no review, and writes a ledger line; a blocked result blocks the job", async () => {
+    const t = await ready();
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, fast: true }));
+    t.commit();
+    t.reportOnly();
+    t.writeResult();
+    const s = await finishSlice(t.project, await t.reload(), 1);
+    expect(s.state).toBe("gating");
+    const ledger = readFileSync(join(t.project.jobsDir, t.job.id, "ledger.md"), "utf8");
+    expect(ledger).toContain(`- Task 1 done (fast path): ${s.headCommit}`);
+    const b = await ready();
+    await updateJob(b.project, b.job.id, (j) => ({ ...j, fast: true }));
+    b.writeResult({ status: "blocked", tasks: [], question: "Which one?" });
+    await finishSlice(b.project, await b.reload(), 1);
+    expect((await b.reload()).state).toBe("blocked");
+  });
+
+  it("the brief says Task review: never, and start refuses a fast job with fastPath off", async () => {
+    const t = await ready();
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, fast: true }));
+    const { writeBriefs } = await import("../src/briefs.js");
+    const { loadConfig } = await import("../src/config.js");
+    const { config } = await loadConfig(t.project);
+    const [path] = await writeBriefs(t.project, await t.reload(), 1, config);
+    expect(readFileSync(path!, "utf8")).toContain("Task review: never");
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, state: "queued" }));
+    await expect(startJob(t.project, await t.reload())).rejects.toThrow(/this plan uses the fast path, but fastPath is false in \.vost\/config\.json/);
+  });
+});

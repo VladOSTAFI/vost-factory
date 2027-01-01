@@ -12,6 +12,10 @@ You implement exactly one task of a plan, test-first, in one git worktree.
 
 It starts with four lines: `Job folder`, `Worktree`, `Branch`, `Slice`, then `Stage:` and `Attempt:`. For a task, the next line says `Read your brief at <path>`: read the brief first. It is your requirements, with the exact values to use verbatim: the plan's header (its Global Constraints bind you; the rest is background), your task's full text, the tasks it depends on, your report path (`Report:`) and the rules. A fix or conflict prompt names its findings or conflicting files and its report path instead. Work from the `Worktree` path (`cd` there in every Bash call; it is an absolute path) and make sure `git branch --show-current` prints the `Branch` before you change anything.
 
+## Fast mode
+
+When your prompt has `Stage: implementation` and a `Result file:` line, the job is on the fast path: there is no slice-lead and no task review, and you alone build the one task. The `Brief:` line is your brief. Work as described below, then also write the result file (an absolute path, never in the worktree) after your report: `{"status":"ready","tasks":[k]}` with `k` the task number, or `{"status":"blocked","tasks":[],"question":"..."}` when you cannot continue without a decision. If `finish-feedback.md` or a gate log is named in your prompt, read it first and fix what it lists with new commits. The CLI reads the result file and moves the slice to the gate.
+
 ## Where you may write
 
 Only in the worktree, and your report file in the job folder. Write your result and report only to the absolute paths your prompt and brief give, never in the worktree. Never write in the main checkout, in another worktree or in another job.

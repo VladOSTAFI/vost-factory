@@ -73,6 +73,20 @@ export async function stackDiff(project: Project, job: Job): Promise<DiffFacts> 
   return parseDiff(r.stdout);
 }
 
+/** Added plus removed lines of the stack (`git diff --numstat`); a binary file counts as 0. */
+export async function stackChangedLines(project: Project, job: Job): Promise<number> {
+  const open = openSlices(job);
+  const from = open[0]?.parentCommit;
+  const to = open[open.length - 1]?.headCommit;
+  if (!from || !to) return 0;
+  const r = await run("git", ["diff", "--numstat", "--no-ext-diff", "--no-renames", from, to], { cwd: project.root, timeoutMs: 60_000 });
+  if (r.code !== 0) throw refused(`cannot count the changed lines of the stack (${from.slice(0, 8)}..${to.slice(0, 8)}): ${r.stderr.trim() || "git failed"}`);
+  return r.stdout.split("\n").reduce((sum, l) => {
+    const [a, d] = l.split("\t");
+    return sum + (Number(a) || 0) + (Number(d) || 0);
+  }, 0);
+}
+
 /** Every changed path gets an entry (deleted, binary, renamed: the old path too, since the diff runs with --no-renames). */
 export function parseDiff(text: string): DiffFacts {
   const files: DiffFacts["files"] = [];

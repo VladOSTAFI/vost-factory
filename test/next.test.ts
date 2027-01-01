@@ -245,7 +245,6 @@ describe("prompts", () => {
   it("the slice-lead prompt carries the job's frozen task review mode", () => {
     const j = job(1, "building", [lead(), slice(2)]);
     expect(agentOf(nextActions([j], cfg({ taskReview: "never" }), [], withTasks)[0]).prompt.split("\n")).toContain("Task review: never");
-    expect(agentOf(nextActions([{ ...j, fast: true }], cfg(), [], withTasks)[0]).prompt.split("\n")).toContain("Task review: never");
   });
 
   it("fix and conflict prompts have Stage fixes and the fix round as attempt, and no plan", () => {
@@ -336,5 +335,40 @@ describe("models", () => {
     const frozen = { taskReview: "always" as const, fastPathMaxLines: 300, incrementalReview: false, models: { sliceLead: "opus", implementer: "sonnet", taskReviewer: "opus", fixer: "sonnet", reviewerCode: "opus", reviewerSecurity: "opus", reviewerUi: "sonnet" } };
     const a = nextActions([job(1, "building", [lead, slice(2)], { settings: frozen })], c, [], env)[0]!;
     expect(a).toMatchObject({ model: "opus" });
+  });
+});
+
+describe("the fast path", () => {
+  const P = "p".repeat(40);
+  const building = (over: Record<string, unknown> = {}) => slice(1, { state: "building", parentCommit: P, headCommit: P, ...over });
+
+  it("a fast building job gets an implementer action and never a slice-lead", () => {
+    const j = job(1, "building", [building()], { fast: true });
+    const a = nextActions([j], cfg(), [], { ...env, sliceTasks: { "001-job": [4] } });
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ key: "impl:001-job:1", kind: "agent", agent: "vost:implementer", model: "sonnet", after: ["slice-done", "001-job", "1"] });
+    const prompt = (a[0] as { prompt: string }).prompt;
+    const lines = prompt.split("\n");
+    expect(lines.slice(0, 6)).toEqual([
+      "Job folder: /w/app/.vost/jobs/001-job",
+      expect.stringMatching(/^Worktree: /),
+      "Branch: feature/s1",
+      "Slice: 1 of 1: s1",
+      "Stage: implementation",
+      "Attempt: 1",
+    ]);
+    expect(prompt).toContain("Brief: /w/app/.vost/jobs/001-job/slices/1/task-4-brief.md");
+    expect(prompt).toContain("Result file: /w/app/.vost/jobs/001-job/slices/1/result.json");
+    expect(prompt).toContain('{"status":"ready","tasks":[4]}');
+    expect(prompt).toContain("finish-feedback.md");
+    expect(a.some((x) => x.key.startsWith("lead:"))).toBe(false);
+  });
+
+  it("a retry after a failed gate names the gate log and is attempt 2", () => {
+    const gate = { verdict: "fail", commit: "h".repeat(40), parent: P, configSha256: "c" };
+    const j = job(1, "building", [building({ attempt: 1, gateLog: 1, gate })], { fast: true });
+    const prompt = (nextActions([j], cfg(), [], env)[0] as { prompt: string }).prompt;
+    expect(prompt).toContain("Attempt: 2");
+    expect(prompt).toContain("/w/app/.vost/jobs/001-job/slices/1/gate-1.log");
   });
 });

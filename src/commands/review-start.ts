@@ -6,11 +6,12 @@ import { refused, usageError } from "../errors.js";
 import { blockJob } from "../job/blocking.js";
 import { gateValid } from "../gate.js";
 import type { Job } from "../job/schema.js";
+import { jobSettings } from "../settings.js";
 import { jobDir, resolveJob, updateJob } from "../job/store.js";
 import { transition } from "../job/transitions.js";
 import { findProject, type Project } from "../paths.js";
 import { needsRestack } from "../restack.js";
-import { chooseReviewers, stackDiff } from "../reviewRules.js";
+import { BUILTIN_RULES, chooseReviewers, matchRules, stackChangedLines, stackDiff } from "../reviewRules.js";
 import { reviewRound } from "../reviews.js";
 import { describeDirt, dirtyEntries } from "../worktreeClean.js";
 
@@ -34,8 +35,27 @@ export async function startReview(project: Project, found: Job): Promise<Job> {
       "These files were left before the review, by a check or by hand: remove or gitignore them, then answer with `/vost:answer`.",
     );
   }
-  const reviewers = chooseReviewers(job, await stackDiff(project, job), config).map((r) => ({ ...r, carried: false }));
-  const updated = await updateJob(project, job.id, (j) => ({ ...transition(j, "reviewing", { allGatesPass: true }), reviewers }));
+  const diff = await stackDiff(project, job);
+  let reviewers = chooseReviewers(job, diff, config).map((r) => ({ ...r, carried: false }));
+  let fastPathExit = job.fastPathExit;
+  if (job.fast) {
+    if (fastPathExit === null) {
+      const security = matchRules(diff, [...BUILTIN_RULES.security, ...(config.reviewRules.security ?? [])]);
+      const max = jobSettings(job, config).fastPathMaxLines;
+      const lines = security.length > 0 ? 0 : await stackChangedLines(project, job);
+      const reason = security.length > 0 ? `a security rule matches (${security[0]})` : lines > max ? `the diff changes ${lines} lines (fastPathMaxLines is ${max})` : null;
+      if (reason !== null) fastPathExit = { reason, at: new Date().toISOString() };
+    }
+    if (fastPathExit !== null) {
+      const exit = `fast path exit: ${fastPathExit.reason}`;
+      reviewers = (["reviewer-code", "reviewer-security", "reviewer-ui"] as const).map((name) => ({
+        name,
+        reasons: [exit, ...(reviewers.find((r) => r.name === name)?.reasons ?? [])],
+        carried: false,
+      }));
+    }
+  }
+  const updated = await updateJob(project, job.id, (j) => ({ ...transition(j, "reviewing", { allGatesPass: true }), reviewers, fastPathExit }));
   const lines = reviewers.map((r) => `- ${r.name}: ${r.reasons.join("; ")}`).join("\n");
   await appendFile(join(jobDir(project, job.id), "ledger.md"), `\n## Review round ${reviewRound(job)}: reviewers\n\n${lines}\n`);
   return updated;

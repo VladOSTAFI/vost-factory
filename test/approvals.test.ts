@@ -11,7 +11,7 @@ const approve = async (project: ApproveProject, ref: string) => (await approveJo
 import { createJob, jobDir, resolveJob, updateJob } from "../src/job/store.js";
 import { transition } from "../src/job/transitions.js";
 import { findProject } from "../src/paths.js";
-import { STACK_PLAN, VALID_PLAN } from "./fixtures.js";
+import { FAST_PLAN, STACK_PLAN, VALID_PLAN } from "./fixtures.js";
 import { git, makeRepo } from "./helpers.js";
 
 const source = { type: "text" as const, ref: "inline", sha256: "a".repeat(64) };
@@ -223,5 +223,34 @@ describe("submit validates the plan", () => {
     expect(job.state).toBe("plan_review");
     expect(job.slices).toMatchObject([{ n: 1, branch: "feature/do-it", surfaces: [] }]);
     expect(job.slices[0]!.worktree).toMatch(/^\.\.\/\.worktrees-.+\/feature\/do-it$/);
+  });
+});
+
+describe("a fast plan with fastPath off", () => {
+  const config = (fastPath: boolean) => JSON.stringify({ schemaVersion: 1, setup: [], checks: [{ name: "ok", run: "true", timeoutSec: 30 }], fastPath });
+  const refusal = /this plan uses the fast path, but fastPath is false in \.vost\/config\.json/;
+
+  async function fastJob(fastPath: boolean, state: "plan" | "plan_review") {
+    const s = await setup();
+    mkdirSync(join(s.repo, ".vost"), { recursive: true });
+    writeFileSync(join(s.repo, ".vost", "config.json"), config(fastPath));
+    writeFileSync(join(s.dir, "plan.md"), FAST_PLAN);
+    await updateJob(s.project, s.id, (j) => ({ ...j, state }));
+    return s;
+  }
+
+  it("is refused at submit, and with fastPath on submit sets job.fast", async () => {
+    const off = await fastJob(false, "plan");
+    const r = await cli(off.repo, ["submit", off.id]);
+    expect(r.code).toBe(3);
+    expect(r.err).toMatch(refusal);
+    const on = await fastJob(true, "plan");
+    expect((await cli(on.repo, ["submit", on.id])).code).toBe(0);
+    expect((await resolveJob(on.project, on.id)).fast).toBe(true);
+  });
+
+  it("is refused at approve of the plan", async () => {
+    const s = await fastJob(false, "plan_review");
+    await expect(approve(s.project, s.id)).rejects.toThrow(refusal);
   });
 });

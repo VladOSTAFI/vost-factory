@@ -6,6 +6,7 @@ export type SliceSpec = {
   branch: string;
   tasks: number[];
   surfaces: ("security" | "ui")[];
+  fast?: boolean | undefined;
 };
 export type TaskRef = { n: number; title: string; slice: number; dependsOn: number[] };
 export type PlanError = { message: string; line?: number };
@@ -17,6 +18,7 @@ const SliceSchema = z.strictObject({
   branch: z.string().min(1),
   tasks: z.array(z.number().int().min(1)).min(1, "a slice needs at least one task"),
   surfaces: z.array(z.enum(["security", "ui"])).default([]),
+  fast: z.boolean().optional(),
 });
 
 type Heading = { n: number; title: string; line: number; dependsOn: number[] };
@@ -89,6 +91,9 @@ export function parsePlan(markdown: string): ParsedPlan | PlanError[] {
   slices.forEach((s, i) => {
     if (s.n !== i + 1) err(`slice numbers must be 1..${slices.length} in order; position ${i + 1} has n=${s.n}`, block.line);
   });
+  if (slices.some((s) => s.fast) && (slices.length !== 1 || slices[0]!.tasks.length !== 1)) {
+    err("fast is allowed only on a plan with one slice and one task", block.line);
+  }
   const branches = new Map<string, number>();
   for (const s of slices) {
     if (branches.has(s.branch)) err(`slices ${branches.get(s.branch)} and ${s.n} use the same branch ${s.branch}`, block.line);

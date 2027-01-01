@@ -10,7 +10,7 @@ import { needsRestack, type RestackMarker } from "./restack.js";
 import { reviewerPrompt } from "./prompts/reviewer.js";
 import { promptHeader } from "./prompts/stage.js";
 import { openSlices, reviewRound, reviewsDir, selectReviewers, type ReviewerName } from "./reviews.js";
-import { dispatchModel, jobSettings } from "./settings.js";
+import { dispatchModel, jobSettings, type Settings } from "./settings.js";
 import { worktreePath } from "./worktrees.js";
 
 export type Action = { key: string; jobId: string } & (
@@ -82,6 +82,27 @@ export function sliceLeadPrompt(env: NextEnv, job: Job, slice: Slice, config: Co
     );
   }
   lines.push("Write your result and reports only to the absolute paths above, never in the worktree.");
+  return lines.join("\n");
+}
+
+/** The prompt of the implementer that builds a fast job's one task directly, with no slice-lead. */
+export function fastImplementerPrompt(env: NextEnv, job: Job, slice: Slice, settings: Settings): string {
+  const dir = jobDir(env.project, job.id);
+  const sliceDir = join(dir, "slices", String(slice.n));
+  const k = env.sliceTasks?.[job.id]?.[0] ?? 1;
+  const lines = [
+    ...promptHeader(env.project, job, slice, `${slice.n} of ${job.slices.length}: ${slice.title}`, "implementation", slice.attempt + 1),
+    `Brief: ${briefPath(env.project, job, slice.n, k)}`,
+    `Task review: ${settings.taskReview}`,
+    `Result file: ${join(sliceDir, "result.json")}`,
+    `This is a fast-path job: you are the only agent, with no slice-lead and no task review. Implement the task, commit, write the report, then write the result file as {"status":"ready","tasks":[${k}]}, or {"status":"blocked","tasks":[],"question":"..."} when you cannot continue without a decision.`,
+    `If ${join(dir, "blocked.md")} exists and ends with an Answer section, that answer is the user's decision: follow it.`,
+    `If ${join(sliceDir, "finish-feedback.md")} exists, read it first: the CLI refused to finish the slice for the reasons it lists. Fix them.`,
+  ];
+  if (slice.attempt > 0 && slice.gate?.verdict === "fail") {
+    lines.push(`The gate failed ${slice.attempt} time(s). The log of the last failure is ${join(sliceDir, `gate-${slice.gateLog ?? slice.attempt}.log`)}; read it and fix the failing checks with new commits.`);
+  }
+  lines.push("Write your result and report only to the absolute paths above, never in the worktree.");
   return lines.join("\n");
 }
 
@@ -173,6 +194,19 @@ function sliceAction(env: NextEnv, job: Job, config: Config): Action {
         return { ...base, key: `slice-done:${job.id}:${n}`, kind: "cli", args: ["slice-done", job.id, n] };
       }
       if (slice.parentCommit === null || env.briefsMissing?.[job.id]) return { ...base, key: `prepare:${job.id}:${n}`, kind: "cli", args: ["prepare", job.id, n] };
+      if (job.fast) {
+        const settings = jobSettings(job, config);
+        const model = dispatchModel(settings.models.implementer);
+        return {
+          ...base,
+          key: `impl:${job.id}:${n}`,
+          kind: "agent",
+          agent: "vost:implementer",
+          ...(model === undefined ? {} : { model }),
+          prompt: fastImplementerPrompt(env, job, slice, settings),
+          after: ["slice-done", job.id, n],
+        };
+      }
       return {
         ...base,
         key: `lead:${job.id}:${n}`,

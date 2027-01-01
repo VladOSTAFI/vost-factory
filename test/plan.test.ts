@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parsePlan, planHeader, taskText, type ParsedPlan, type PlanError } from "../src/plan/parse.js";
-import { STACK_PLAN, VALID_PLAN } from "./fixtures.js";
+import { FAST_PLAN, STACK_PLAN, VALID_PLAN } from "./fixtures.js";
 
 const slicesBlock = (json: string) => `\n## Slices\n\n\`\`\`vost-slices\n${json}\n\`\`\`\n`;
 const tasks = (...n: number[]) => n.map((i) => `### Task ${i}: T${i}\n`).join("\n");
@@ -110,5 +110,19 @@ describe("taskText and planHeader", () => {
     expect(h).not.toContain("agentic workers");
     expect(h).not.toContain("## Slices");
     expect(h).not.toContain("vost-slices");
+  });
+});
+
+describe("fast plans", () => {
+  it("accepts fast on one slice with one task", () => {
+    const r = parsePlan(FAST_PLAN) as ParsedPlan;
+    expect(r.slices[0]!.fast).toBe(true);
+  });
+
+  it("refuses fast on a slice with two tasks or on a plan with two slices", () => {
+    const two = parsePlan(tasks(1, 2) + slicesBlock(`[{ "n": 1, "title": "S", "branch": "b", "tasks": [1, 2], "fast": true }]`));
+    expect(messages(two)).toMatch(/fast is allowed only on a plan with one slice and one task/);
+    const slices = parsePlan(tasks(1, 2) + slicesBlock(`[{ "n": 1, "title": "S", "branch": "b", "tasks": [1], "fast": true }, ${slice(2, [2])}]`));
+    expect(messages(slices)).toMatch(/fast is allowed only on a plan with one slice and one task/);
   });
 });

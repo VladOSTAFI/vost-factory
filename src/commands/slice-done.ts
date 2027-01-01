@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { appendFile, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Command } from "../cli.js";
@@ -126,6 +126,7 @@ export async function finishSlice(project: Project, found: Job, n: number): Prom
     ...j,
     slices: j.slices.map((s) => (s.n === n ? { ...s, state: "gating" as const, headCommit: head } : s)),
   }));
+  if (job.fast) await appendFile(join(jobDir(project, job.id), "ledger.md"), `\n- Task ${planned[0]} done (fast path): ${head}\n`);
   await rm(join(sliceDir, "finish-failures"), { force: true });
   await rm(join(sliceDir, "finish-feedback.md"), { force: true });
   await rm(join(sliceDir, "result.json"), { force: true });

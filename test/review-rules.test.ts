@@ -200,3 +200,44 @@ describe("changed paths without added lines", () => {
     expect(await diffOf((d) => writeFileSync(join(d, "src/components/a.png"), Buffer.from([0, 1, 2, 0, 255])), { "src/components/.keep": "" })).toContain("reviewer-ui");
   });
 });
+
+describe("the fast path exit", () => {
+  const fast = async (files: Record<string, string>, config = baseConfig({ fastPath: true })) => {
+    const t = await built(files, [], config);
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, fast: true }));
+    return t;
+  };
+  const all = ["reviewer-code", "reviewer-security", "reviewer-ui"];
+
+  it("a redirect diff records fastPathExit and selects all three reviewers", async () => {
+    const t = await fast({ "src/a.ts": "res.redirect(req.query.next)\n" });
+    const job = await startReview(t.project, await t.reload());
+    expect(job.fastPathExit?.reason).toMatch(/security rule/);
+    expect(job.reviewers!.map((r) => r.name)).toEqual(all);
+    expect(job.reviewers!.every((r) => r.reasons[0]!.includes("fast path"))).toBe(true);
+  });
+
+  it("a 301-line diff does the same", async () => {
+    const t = await fast({ "src/big.txt": "x\n".repeat(301) });
+    const job = await startReview(t.project, await t.reload());
+    expect(job.fastPathExit?.reason).toMatch(/301 lines.*300/);
+    expect(job.reviewers!.map((r) => r.name)).toEqual(all);
+  });
+
+  it("a config security rule also exits", async () => {
+    const t = await fast({ "src/pay.ts": "x\n" }, baseConfig({ fastPath: true, reviewRules: { security: [{ name: "pay", paths: ["**/pay*"] }] } }));
+    expect((await startReview(t.project, await t.reload())).fastPathExit).not.toBeNull();
+  });
+
+  it("a 10-line non-security diff keeps the normal selection and no exit", async () => {
+    const t = await fast({ "src/small.txt": "x\n".repeat(10) });
+    const job = await startReview(t.project, await t.reload());
+    expect(job.fastPathExit).toBeNull();
+    expect(job.reviewers!.map((r) => r.name)).toEqual(["reviewer-code"]);
+  });
+
+  it("a job that is not fast never exits", async () => {
+    const t = await built({ "src/big.txt": "x\n".repeat(301) });
+    expect((await startReview(t.project, await t.reload())).fastPathExit).toBeNull();
+  });
+});

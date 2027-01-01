@@ -14,6 +14,9 @@ export const VALID_PLAN = `# Plan
 \`\`\`
 `;
 
+/** One slice, one task, marked fast. */
+export const FAST_PLAN = VALID_PLAN.replace('"surfaces": []', '"surfaces": [], "fast": true');
+
 /** Two slices; task 3 depends on task 1. */
 export const STACK_PLAN = `# Plan
 
