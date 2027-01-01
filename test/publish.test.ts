@@ -20,7 +20,7 @@ async function publishing(slices = 2) {
   const remote = tmpDir("vost-remote-");
   git(remote, "init", "-q", "--bare");
   git(t.repo, "remote", "add", "origin", remote);
-  const { sha256 } = await loadConfig(t.project);
+  const { gateSha256: sha256 } = await loadConfig(t.project);
   let parent = git(t.repo, "rev-parse", "main");
   for (const [i, slice] of t.job.slices.entries()) {
     const dir = worktreePath(t.project, slice);

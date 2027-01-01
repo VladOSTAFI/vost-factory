@@ -115,7 +115,7 @@ describe("nextActions", () => {
     const g = (c: string, commit = "h", parent = "p") => ({ verdict: "pass" as const, commit, parent, configSha256: c });
     const s1 = slice(1, { state: "passed", parentCommit: "p", headCommit: "h", gate: g("new") });
     const s2 = slice(2, { state: "passed", parentCommit: "h", headCommit: "h2", gate: g("old", "h2", "h") });
-    const withSha = { ...env, configSha256: "new" };
+    const withSha = { ...env, configHashes: { gate: "new", legacy: "whole" } };
     expect(nextActions([job(1, "building", [s1, s2])], cfg(), [], withSha)[0]).toMatchObject({ kind: "cli", args: ["gate", "001-job", "2"] });
     const both = [s1, { ...s2, gate: g("new", "h2", "h") }];
     expect(nextActions([job(1, "building", both)], cfg(), [], withSha)[0]).toMatchObject({ kind: "cli", args: ["review-start", "001-job"] });

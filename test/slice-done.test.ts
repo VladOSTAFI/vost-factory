@@ -11,6 +11,7 @@ import { git } from "./helpers.js";
 import { VALID_PLAN } from "./fixtures.js";
 import { nextActions } from "../src/next.js";
 import { parseConfig } from "../src/config.js";
+import { resolveSettings } from "../src/settings.js";
 import { startJob } from "../src/start.js";
 import { updateJob } from "../src/job/store.js";
 
@@ -156,6 +157,14 @@ describe("start (queued to building)", () => {
   it("runs the baseline and moves to building", async () => {
     const p = await approved();
     expect((await startJob(p.project, await p.reload())).state).toBe("building");
+  });
+
+  it("freezes the resolved settings on the job", async () => {
+    const config = baseConfig({ taskReview: "never", models: { fixer: "haiku" } });
+    const p = await approved(config);
+    const started = await startJob(p.project, await p.reload());
+    expect(started.settings).toEqual(resolveSettings(parseConfig(config)));
+    expect((await p.reload()).settings?.models.fixer).toBe("haiku");
   });
 
   it("a red baseline blocks the job", async () => {

@@ -215,8 +215,8 @@ describe("I4: slices merged outside pr_review", () => {
     expect(s2.state).toBe("stale");
     expect(s2.parentCommit).toBe(git(t.repo, "rev-parse", "main"));
     expect(git(d2, "log", "--format=%s", "main..HEAD")).toBe("two");
-    const { config, sha256 } = await loadConfig(t.project);
-    expect(nextActions([r.job], config, [], { project: t.project, pluginRoot: "/p", configSha256: sha256 })[0]).toMatchObject({ args: ["gate", t.job.id, "2"] });
+    const { config, sha256, gateSha256 } = await loadConfig(t.project);
+    expect(nextActions([r.job], config, [], { project: t.project, pluginRoot: "/p", configHashes: { gate: gateSha256, legacy: sha256 } })[0]).toMatchObject({ args: ["gate", t.job.id, "2"] });
   });
 
   it("follow-up 1: a dirty worktree postpones the rebase (warning, no block); a later refresh rebases once it is clean", async () => {

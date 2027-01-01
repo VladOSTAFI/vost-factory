@@ -70,14 +70,14 @@ export const nextCommand: Command = {
     }
     if (args.length !== (i >= 0 ? 2 : 0)) throw usageError("usage: vost next [--running <key,key>]");
     const project = await findProject(ctx.cwd);
-    const { config, sha256 } = await loadConfig(project);
+    const { config, sha256, gateSha256 } = await loadConfig(project);
     const warn = (w: string) => ctx.err(`vost: warning: ${w}\n`);
     // a job with an action in flight is never rebased under its agent
     const busy = (id: string) => running.some((k) => k.split(":")[1] === id);
     let jobs = await refreshJobs(project, await listJobs(project, warn), warn, {}, (j) => !busy(j.id));
     const costs = await refreshCosts(project, jobs, config.maxCostUsdPerJob);
     if (costs.blockedAny) jobs = await listJobs(project);
-    const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, conflicts: {}, answers: {}, costs: costs.byJob, configSha256: sha256 };
+    const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, conflicts: {}, answers: {}, costs: costs.byJob, configHashes: { gate: gateSha256, legacy: sha256 } };
     for (const j of jobs) {
       // a job whose files cannot be read is skipped with a warning; the other jobs go on
       try {

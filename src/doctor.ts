@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { loadConfig } from "./config.js";
 import { run as realRun, type Runner } from "./exec.js";
 import type { Project } from "./paths.js";
@@ -85,8 +87,12 @@ export async function doctor(project: Project, deps: DoctorDeps = {}): Promise<F
   let remote = "origin";
   try {
     remote = (await loadConfig(project)).config.remote;
-  } catch {
-    /* no config yet: init has not run, check the default remote */
+    findings.push({ check: "config", ok: true });
+  } catch (e) {
+    // no config file yet (init has not run) is not a finding; an invalid one is
+    if (existsSync(join(project.vostDir, "config.json"))) {
+      findings.push({ check: "config", ok: false, detail: (e as Error).message, fix: "fix .vost/config.json (or run /vost:init again)" });
+    }
   }
   const url = await sh("git", ["remote", "get-url", remote]);
   findings.push(

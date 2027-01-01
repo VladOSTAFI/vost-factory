@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import { doctor } from "../src/doctor.js";
@@ -36,6 +38,16 @@ describe("doctor", () => {
     const root = makeRepo();
     const f = await doctor(proj(root), deps(fake({})));
     expect(f.filter((x) => !x.ok)).toEqual([]);
+  });
+
+  it("reports an invalid config as a config finding naming the field", async () => {
+    const root = makeRepo();
+    mkdirSync(join(root, ".vost"), { recursive: true });
+    writeFileSync(join(root, ".vost", "config.json"), JSON.stringify({ schemaVersion: 1, checks: [{ name: "a", run: "true" }], models: "gpt" }));
+    const f = await doctor(proj(root), deps(fake({})));
+    const c = f.find((x) => x.check === "config");
+    expect(c).toMatchObject({ ok: false });
+    expect(c?.detail).toContain("models");
   });
 
   it("reports the install command when gh stack is missing", async () => {

@@ -21,6 +21,44 @@ const CheckSchema = z.strictObject({
   paths: z.array(z.string().min(1).refine(insideRepo, "must be a relative glob inside the repository")).min(1, "must not be empty; leave paths out to always run the check").optional(),
 });
 
+export const MODEL_ALIASES = ["opus", "sonnet", "haiku", "fable", "default"] as const;
+export const ROLES = ["sliceLead", "implementer", "taskReviewer", "fixer", "reviewerCode", "reviewerSecurity", "reviewerUi"] as const;
+export type Role = (typeof ROLES)[number];
+
+const modelMessage = `must be one of: ${MODEL_ALIASES.join(", ")}`;
+const ModelAlias = z.enum(MODEL_ALIASES, { error: modelMessage });
+const ModelsSchema = z.union([
+  ModelAlias,
+  z.strictObject({
+    sliceLead: ModelAlias.optional(),
+    implementer: ModelAlias.optional(),
+    taskReviewer: ModelAlias.optional(),
+    fixer: ModelAlias.optional(),
+    reviewerCode: ModelAlias.optional(),
+    reviewerSecurity: ModelAlias.optional(),
+    reviewerUi: ModelAlias.optional(),
+  }),
+], { error: `must be a model or an object of models per role; allowed models: ${MODEL_ALIASES.join(", ")}` });
+
+const RuleSchema = z
+  .strictObject({
+    name: z.string().min(1),
+    paths: z.array(z.string().min(1)).min(1).optional(),
+    pattern: z.string().optional(),
+  })
+  .superRefine((r, ctx) => {
+    if (r.paths === undefined && r.pattern === undefined) {
+      ctx.addIssue({ code: "custom", message: "needs paths or pattern" });
+    }
+    if (r.pattern !== undefined) {
+      try {
+        new RegExp(r.pattern);
+      } catch (e) {
+        ctx.addIssue({ code: "custom", path: ["pattern"], message: `pattern must compile: ${(e as Error).message}` });
+      }
+    }
+  });
+
 export const ConfigSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
@@ -39,6 +77,13 @@ export const ConfigSchema = z
         ui: z.string().default("sonnet"),
       })
       .default({ code: "opus", security: "opus", ui: "sonnet" }),
+    publish: z.enum(["github", "local"]).default("github"),
+    taskReview: z.enum(["always", "never"]).default("always"),
+    models: ModelsSchema.optional(),
+    reviewRules: z.strictObject({ security: z.array(RuleSchema).optional(), ui: z.array(RuleSchema).optional() }).default({}),
+    fastPath: z.boolean().default(false),
+    fastPathMaxLines: z.number().int().positive().default(300),
+    incrementalReview: z.boolean().default(false),
   })
   .superRefine((c, ctx) => {
     const seen = new Set<string>();
@@ -61,7 +106,7 @@ export function parseConfig(raw: unknown, source = "config"): Config {
   throw usageError(`invalid ${source}:\n${lines.join("\n")}`);
 }
 
-export async function loadConfig(project: Project): Promise<{ config: Config; sha256: string }> {
+export async function loadConfig(project: Project): Promise<{ config: Config; sha256: string; gateSha256: string }> {
   const file = join(project.vostDir, "config.json");
   let text: string;
   try {
@@ -76,5 +121,8 @@ export async function loadConfig(project: Project): Promise<{ config: Config; sh
     throw refused(`${file} is not valid JSON: ${(e as Error).message}`);
   }
   const config = parseConfig(raw, file);
-  return { config, sha256: createHash("sha256").update(text).digest("hex") };
+  const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+  // the gate hash covers only what decides a gate result, so editing another setting never invalidates a PASS
+  const gateSha256 = sha(JSON.stringify({ setup: config.setup, checks: config.checks, protectedPaths: config.protectedPaths }));
+  return { config, sha256: sha(text), gateSha256 };
 }

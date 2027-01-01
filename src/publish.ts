@@ -72,11 +72,11 @@ async function blockNonDraft(project: Project, job: Job, nonDraft: Pr[], origina
 async function preconditions(project: Project, job: Job): Promise<void> {
   if (job.state !== "publishing") throw refused(`job ${job.id} is in state ${job.state}, not publishing`);
   if (ordered(job).length === 0) throw refused(`job ${job.id} has no open slices`);
-  const { sha256 } = await loadConfig(project);
+  const { sha256, gateSha256 } = await loadConfig(project);
   const stale: string[] = [];
   for (const s of ordered(job)) {
     const head = existsSync(worktreePath(project, s)) ? await gitOut(worktreePath(project, s), ["rev-parse", "HEAD"]) : null;
-    if (s.state !== "passed" || !gateValid(s, sha256) || head !== s.headCommit) stale.push(`slice ${s.n}`);
+    if (s.state !== "passed" || !gateValid(s, gateSha256, sha256) || head !== s.headCommit) stale.push(`slice ${s.n}`);
   }
   if (stale.length > 0) throw refused(`the gate result of ${stale.join(", ")} is out of date (or its worktree moved): run the gate again before publishing`);
 }

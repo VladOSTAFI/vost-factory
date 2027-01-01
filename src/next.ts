@@ -34,8 +34,8 @@ export type NextEnv = {
   costs?: Record<string, number | null>;
   /** Per job: the heading of the user's answer that belongs to the current fix cycle (read from blocked.md by `vost next`). */
   answers?: Record<string, string>;
-  /** SHA-256 of .vost/config.json: a gate PASS counts only for the config it ran with. Missing: not checked. */
-  configSha256?: string;
+  /** Gate hash (and the whole-file hash 1.2.0 recorded): a gate PASS counts only for the gate config it ran with. Missing: not checked. */
+  configHashes?: { gate: string; legacy: string };
 };
 
 const HOLDS_SLOT = ["building", "reviewing", "publishing"];
@@ -162,8 +162,8 @@ export function reviewerPrompt(env: NextEnv, job: Job, name: ReviewerName): stri
 
 /** A gate PASS for the slice's current commit and parent, under the config the CLI reads now (as review-start checks it). */
 function gatePasses(env: NextEnv, slice: Slice): boolean {
-  if (env.configSha256 === undefined) return slice.headCommit !== null && slice.gate?.verdict === "pass";
-  return gateValid(slice, env.configSha256);
+  if (env.configHashes === undefined) return slice.headCommit !== null && slice.gate?.verdict === "pass";
+  return gateValid(slice, env.configHashes.gate, env.configHashes.legacy);
 }
 
 function sliceAction(env: NextEnv, job: Job, config: Config): Action {

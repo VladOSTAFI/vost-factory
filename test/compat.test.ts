@@ -2,6 +2,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
+import { loadConfig } from "../src/config.js";
+import { gateValid } from "../src/gate.js";
 import { jobDir, listJobs, resolveJob, updateJob } from "../src/job/store.js";
 import { cleanupAfterEach, makeProject } from "./factory.js";
 import { FAKE_GH, fakeGh } from "./fakegh.js";
@@ -59,6 +61,20 @@ describe("update from v0.1.0", () => {
     } finally {
       delete process.env.VOST_GH;
     }
+  });
+});
+
+describe("update from 1.2.0", () => {
+  it("a job without the 1.3.0 fields loads, and its whole-file gate hash is still accepted", async () => {
+    const t = await makeProject(undefined, 1);
+    const file = join(jobDir(t.project, t.job.id), "job.json");
+    const { sha256, gateSha256 } = await loadConfig(t.project);
+    const gate = { verdict: "pass", commit: "h", parent: "p", configSha256: sha256 };
+    writeFileSync(file, JSON.stringify(phase7(t.job.id, "building", { state: "passed", parentCommit: "p", headCommit: "h", gate })));
+    const loaded = await resolveJob(t.project, t.job.id);
+    expect(loaded).toMatchObject({ settings: null, publishedLocally: false, runs: [], reviewers: null, fast: false, fastPathExit: null, reviewedHeads: null });
+    expect(gateValid(loaded.slices[0]!, gateSha256, sha256)).toBe(true);
+    expect(gateValid(loaded.slices[0]!, gateSha256)).toBe(false);
   });
 });
 
