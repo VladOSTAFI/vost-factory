@@ -33,6 +33,14 @@ describe("review-evals script", () => {
     expect(baseline(root)["review-a"].rate).toBeNull();
   });
 
+  it("record refuses a results file in which no case detected anything", () => {
+    const root = sandbox({ "review-a": null, "review-b": null });
+    const r = run(root, "record", results(root, { "review-a": [false, false, false], "review-b": [false, false, false] }));
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/--scaffold/);
+    expect(baseline(root)["review-a"].rate).toBeNull();
+  });
+
   it("record writes runs, detected and rate", () => {
     const root = sandbox({ "review-a": null });
     const r = run(root, "record", results(root, { "review-a": [true, true, false] }));

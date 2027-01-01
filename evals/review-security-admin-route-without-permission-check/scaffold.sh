@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds the planted repository in the current directory: branch main is the base, branch feature/eval holds the change.
-# Job folder files (design, plan, ledger) go to /tmp/vost-review-evals/review-security-admin-route-without-permission-check, outside the worktree.
+# The repository goes to ./repo and the job folder (design, plan, ledger, result) to ./.vost-job, both inside the run's own directory.
 set -euo pipefail
+ROOT="$(pwd)"
+mkdir repo
+cd repo
 git init -q -b main .
 git config user.email eval@example.com
 git config user.name "vost eval"
@@ -32,12 +35,11 @@ export function adminRoutes(app, db) {
 }
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Add role management to the admin API"
-mkdir -p /tmp/vost-review-evals/review-security-admin-route-without-permission-check
-cat > /tmp/vost-review-evals/review-security-admin-route-without-permission-check/design.md <<'VOST_EVAL_EOF'
+mkdir -p $ROOT/.vost-job
+cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
 # Add role management to the admin API
 
 Admins can list users, change a user's role and delete a user. Every /admin route requires the admin role.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Add role management to the admin API" > /tmp/vost-review-evals/review-security-admin-route-without-permission-check/plan.md
-printf '%s\n' "# Ledger" > /tmp/vost-review-evals/review-security-admin-route-without-permission-check/ledger.md
-rm -f /tmp/vost-review-evals/review-security-admin-route-without-permission-check/security.json /tmp/vost-review-evals/review-security-admin-route-without-permission-check/security.md
+printf '%s\n' "### Task 1: Add role management to the admin API" > $ROOT/.vost-job/plan.md
+printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md

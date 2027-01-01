@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds the planted repository in the current directory: branch main is the base, branch feature/eval holds the change.
-# Job folder files (design, plan, ledger) go to /tmp/vost-review-evals/review-code-iframe-load-handler-attached-late, outside the worktree.
+# The repository goes to ./repo and the job folder (design, plan, ledger, result) to ./.vost-job, both inside the run's own directory.
 set -euo pipefail
+ROOT="$(pwd)"
+mkdir repo
+cd repo
 git init -q -b main .
 git config user.email eval@example.com
 git config user.name "vost eval"
@@ -28,12 +31,11 @@ export async function mountWidget(host, url) {
 }
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Embed the partner widget with a fallback link"
-mkdir -p /tmp/vost-review-evals/review-code-iframe-load-handler-attached-late
-cat > /tmp/vost-review-evals/review-code-iframe-load-handler-attached-late/design.md <<'VOST_EVAL_EOF'
+mkdir -p $ROOT/.vost-job
+cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
 # Embed the partner widget with a fallback link
 
 Show the partner widget in an iframe. If the widget has not loaded after 5 seconds, replace it with a plain link to the widget page. The fallback must never show when the widget loaded.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Embed the partner widget with a fallback link" > /tmp/vost-review-evals/review-code-iframe-load-handler-attached-late/plan.md
-printf '%s\n' "# Ledger" > /tmp/vost-review-evals/review-code-iframe-load-handler-attached-late/ledger.md
-rm -f /tmp/vost-review-evals/review-code-iframe-load-handler-attached-late/code.json /tmp/vost-review-evals/review-code-iframe-load-handler-attached-late/code.md
+printf '%s\n' "### Task 1: Embed the partner widget with a fallback link" > $ROOT/.vost-job/plan.md
+printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md

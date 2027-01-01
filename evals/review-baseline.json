@@ -1,5 +1,5 @@
 {
-  "_comment": "Fill with: claude plugin eval --case 'review-*' --runs 3 --json r.json, then node scripts/review-evals.mjs record r.json",
+  "_comment": "Fill with: claude plugin eval --case 'review-*' --runs 3 --scaffold --allow-tools Write Bash --ablation none --json r.json, then node scripts/review-evals.mjs record r.json",
   "cases": {
     "review-code-catch-that-reports-success": {
       "runs": null,

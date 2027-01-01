@@ -4,7 +4,8 @@ import { Buffer } from "node:buffer";
 //   node scripts/review-evals.mjs compare <results.json>
 //   node scripts/review-evals.mjs accept <results.json>
 //   node scripts/review-evals.mjs accept --unverified      (only while every baseline rate is null)
-// <results.json> comes from: claude plugin eval --case 'review-*' --runs 3 --json <results.json>
+// <results.json> comes from: claude plugin eval --case 'review-*' --runs 3 --scaffold --allow-tools Write Bash --ablation none --json <results.json>
+// (--scaffold builds the planted repositories, --allow-tools lets the reviewer write its result, --ablation none skips the no-plugin arm.)
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,6 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const baselineFile = join(root, "evals", "review-baseline.json");
 const guardFile = join(root, "evals", "review-guard.json");
 const MIN_RUNS = 3;
+const CMD = "claude plugin eval --case 'review-*' --runs 3 --scaffold --allow-tools Write Bash --ablation none --json r.json";
 
 const fail = (message) => {
   console.error(message);
@@ -115,6 +117,7 @@ if (command === "record") {
   const results = readResults(file);
   const short = Object.entries(results).filter(([, r]) => r.runs < MIN_RUNS);
   if (short.length) fail(`refusing to record: a baseline needs at least ${MIN_RUNS} runs per case; too few for ${short.map(([n, r]) => `${n} (${r.runs})`).join(", ")}. Run again with --runs ${MIN_RUNS} or more.`);
+  if (Object.values(results).every((r) => r.detected === 0)) fail(`refusing to record: no case detected anything, not even the clean ones pass, so the runs most likely produced no results. Check that the run used --scaffold --allow-tools Write Bash: ${CMD}`);
   for (const name of Object.keys(baseline.cases)) {
     const r = results[name];
     if (r) baseline.cases[name] = { runs: r.runs, detected: r.detected, rate: r.detected / r.runs };
@@ -130,7 +133,7 @@ if (command === "record") {
   if (unverified) {
     if (!allNull) fail("refusing --unverified: the baseline already holds rates, so the guard may only be accepted after a passing compare (node scripts/review-evals.mjs accept <results.json>).");
   } else {
-    if (allNull) fail("refusing to accept: the baseline is empty. Fill it first: claude plugin eval --case 'review-*' --runs 3 --json r.json, then node scripts/review-evals.mjs record r.json. Until then, node scripts/review-evals.mjs accept --unverified updates the guard and marks it unverified.");
+    if (allNull) fail("refusing to accept: the baseline is empty. Fill it first: claude plugin eval --case 'review-*' --runs 3 --scaffold --allow-tools Write Bash --ablation none --json r.json, then node scripts/review-evals.mjs record r.json. Until then, node scripts/review-evals.mjs accept --unverified updates the guard and marks it unverified.");
     if (!file) fail("usage: review-evals.mjs accept <results.json>");
     if (compare(readResults(file), baseline) > 0) fail("refusing to accept: a case fell below its baseline.");
   }

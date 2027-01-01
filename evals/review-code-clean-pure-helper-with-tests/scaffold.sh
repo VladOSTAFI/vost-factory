@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds the planted repository in the current directory: branch main is the base, branch feature/eval holds the change.
-# Job folder files (design, plan, ledger) go to /tmp/vost-review-evals/review-code-clean-pure-helper-with-tests, outside the worktree.
+# The repository goes to ./repo and the job folder (design, plan, ledger, result) to ./.vost-job, both inside the run's own directory.
 set -euo pipefail
+ROOT="$(pwd)"
+mkdir repo
+cd repo
 git init -q -b main .
 git config user.email eval@example.com
 git config user.name "vost eval"
@@ -36,12 +39,11 @@ test("zero", () => expect(formatDuration(0)).toBe("0s"));
 test("bad input", () => { expect(formatDuration(-1)).toBe("-"); expect(formatDuration(NaN)).toBe("-"); });
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Add a duration formatter"
-mkdir -p /tmp/vost-review-evals/review-code-clean-pure-helper-with-tests
-cat > /tmp/vost-review-evals/review-code-clean-pure-helper-with-tests/design.md <<'VOST_EVAL_EOF'
+mkdir -p $ROOT/.vost-job
+cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
 # Add a duration formatter
 
 `formatDuration(ms)` returns a short text: `45s`, `3m 05s`, `2h 10m`. Negative or non-finite input returns `-`.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Add a duration formatter" > /tmp/vost-review-evals/review-code-clean-pure-helper-with-tests/plan.md
-printf '%s\n' "# Ledger" > /tmp/vost-review-evals/review-code-clean-pure-helper-with-tests/ledger.md
-rm -f /tmp/vost-review-evals/review-code-clean-pure-helper-with-tests/code.json /tmp/vost-review-evals/review-code-clean-pure-helper-with-tests/code.md
+printf '%s\n' "### Task 1: Add a duration formatter" > $ROOT/.vost-job/plan.md
+printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md

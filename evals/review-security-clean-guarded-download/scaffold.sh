@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds the planted repository in the current directory: branch main is the base, branch feature/eval holds the change.
-# Job folder files (design, plan, ledger) go to /tmp/vost-review-evals/review-security-clean-guarded-download, outside the worktree.
+# The repository goes to ./repo and the job folder (design, plan, ledger, result) to ./.vost-job, both inside the run's own directory.
 set -euo pipefail
+ROOT="$(pwd)"
+mkdir repo
+cd repo
 git init -q -b main .
 git config user.email eval@example.com
 git config user.name "vost eval"
@@ -37,12 +40,11 @@ export function requireLogin(req, res, next) {
 }
 VOST_EVAL_EOF
 git add -A && git commit -q -m "Add an invoice download"
-mkdir -p /tmp/vost-review-evals/review-security-clean-guarded-download
-cat > /tmp/vost-review-evals/review-security-clean-guarded-download/design.md <<'VOST_EVAL_EOF'
+mkdir -p $ROOT/.vost-job
+cat > $ROOT/.vost-job/design.md <<'VOST_EVAL_EOF'
 # Add an invoice download
 
-`GET /invoices/:id/pdf` sends the invoice PDF to the customer who owns it. Any other caller gets 404. Invoice files live in the `invoices/` folder and are named by the numeric invoice id.
+`GET /invoices/:id/pdf` sends the invoice PDF to the customer who owns it. A logged-out caller gets 401 and any other logged-in caller gets 404. Invoice files live in the `invoices/` folder and are named by the numeric invoice id.
 VOST_EVAL_EOF
-printf '%s\n' "### Task 1: Add an invoice download" > /tmp/vost-review-evals/review-security-clean-guarded-download/plan.md
-printf '%s\n' "# Ledger" > /tmp/vost-review-evals/review-security-clean-guarded-download/ledger.md
-rm -f /tmp/vost-review-evals/review-security-clean-guarded-download/security.json /tmp/vost-review-evals/review-security-clean-guarded-download/security.md
+printf '%s\n' "### Task 1: Add an invoice download" > $ROOT/.vost-job/plan.md
+printf '%s\n' "# Ledger" > $ROOT/.vost-job/ledger.md
