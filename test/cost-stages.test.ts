@@ -86,9 +86,12 @@ describe("jobRuns", () => {
 });
 
 describe("orchestrationCost", () => {
-  it("counts only the messages from vost runner-start on", async () => {
+  it.each([
+    ["the quoted plugin binary the run skill uses", '"/Users/me/.claude/plugins/vost/bin/vost" runner-start 1234-abcd'],
+    ["the plain form", "cd x && vost runner-start --x"],
+  ])("counts only the messages from vost runner-start on (%s)", async (_label, command) => {
     const t = await setup();
-    const bash = [{ type: "tool_use", name: "Bash", input: { command: "cd x && vost runner-start --x" } }];
+    const bash = [{ type: "tool_use", name: "Bash", input: { command } }];
     writeFileSync(
       `${t.session}.jsonl`,
       [usr("design this", T0), asst("d1", "claude-opus-5-5", T0), asst("s1", "claude-opus-5-5", T0, bash), asst("o1", "claude-opus-5-5", T1), asst("o2", "claude-opus-5-5", T1)].join("\n") + "\n",

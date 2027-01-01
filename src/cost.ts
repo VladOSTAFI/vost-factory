@@ -293,13 +293,16 @@ export async function jobCosts(project: Project, jobs: Job[], opts: CostOpts = {
   return new Map([...runs].map(([id, c]) => [id, c.total]));
 }
 
+/** The binary and the verb, with the closing quote of `"${CLAUDE_PLUGIN_ROOT}/bin/vost" runner-start` allowed between. */
+const RUNNER_START = /\bvost(?:\.mjs)?["']?\s+runner-start\b/;
+
 const isRunnerStart = (r: Row): boolean =>
   r.type === "assistant" &&
   Array.isArray(r.message?.content) &&
   (r.message.content as unknown[]).some((b) => {
     if (!b || typeof b !== "object") return false;
     const t = b as { type?: unknown; name?: unknown; input?: { command?: unknown } };
-    return t.type === "tool_use" && t.name === "Bash" && typeof t.input?.command === "string" && t.input.command.includes("vost runner-start");
+    return t.type === "tool_use" && t.name === "Bash" && typeof t.input?.command === "string" && RUNNER_START.test(t.input.command);
   });
 
 /**
@@ -322,7 +325,7 @@ export async function orchestrationCost(project: Project, opts: CostOpts = {}): 
     } catch {
       continue;
     }
-    if (!text.includes("vost runner-start")) continue;
+    if (!text.includes("runner-start")) continue;
     const r = readRows(text);
     const at = r.rows.findIndex(isRunnerStart);
     if (at < 0) continue;

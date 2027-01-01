@@ -159,3 +159,23 @@ export function chooseReviewers(job: Job, diff: DiffFacts, config: Config): { na
   }
   return chosen;
 }
+
+const REVIEWER_ORDER: ReviewerName[] = ["reviewer-code", "reviewer-security", "reviewer-ui"];
+
+/**
+ * Round >= 2 of a review cycle: the set never shrinks. Every reviewer of the previous round that this round's selection
+ * left out is kept (reason `kept from round <k>`), so a reviewer whose matching lines the fix removed still checks
+ * the fix. Round 1 of a cycle (including round 1 after feedback) starts fresh: `previous` is ignored.
+ */
+export function keepReviewers(
+  chosen: { name: ReviewerName; reasons: string[] }[],
+  previous: { name: ReviewerName }[] | null,
+  round: number,
+): { name: ReviewerName; reasons: string[] }[] {
+  if (round < 2 || previous === null) return chosen;
+  const out = [...chosen];
+  for (const p of previous) {
+    if (!out.some((c) => c.name === p.name)) out.push({ name: p.name, reasons: [`kept from round ${round - 1}`] });
+  }
+  return out.sort((a, b) => REVIEWER_ORDER.indexOf(a.name) - REVIEWER_ORDER.indexOf(b.name));
+}

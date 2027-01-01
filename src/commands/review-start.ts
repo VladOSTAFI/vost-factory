@@ -12,7 +12,7 @@ import { jobDir, resolveJob, updateJob } from "../job/store.js";
 import { transition } from "../job/transitions.js";
 import { findProject, type Project } from "../paths.js";
 import { needsRestack } from "../restack.js";
-import { BUILTIN_RULES, chooseReviewers, fixDiff, matchRules, stackChangedLines, stackDiff } from "../reviewRules.js";
+import { BUILTIN_RULES, chooseReviewers, fixDiff, keepReviewers, matchRules, stackChangedLines, stackDiff } from "../reviewRules.js";
 import { openSlices, readReview, reviewRound, reviewsDir } from "../reviews.js";
 import { describeDirt, dirtyEntries } from "../worktreeClean.js";
 
@@ -37,7 +37,8 @@ export async function startReview(project: Project, found: Job): Promise<Job> {
     );
   }
   const diff = await stackDiff(project, job);
-  let reviewers: Chosen = chooseReviewers(job, diff, config).map((r) => ({ ...r, carried: false, incremental: null }));
+  // within one cycle the set never shrinks: last round's reviewers stay (before the fast exit and the carry split)
+  let reviewers: Chosen = keepReviewers(chooseReviewers(job, diff, config), job.reviewers, reviewRound(job)).map((r) => ({ ...r, carried: false, incremental: null }));
   let fastPathExit = job.fastPathExit;
   if (job.fast) {
     if (fastPathExit === null) {

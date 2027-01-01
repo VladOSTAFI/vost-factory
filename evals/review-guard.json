@@ -5,7 +5,7 @@
     "agents/reviewer-security.md": "8a66c61fe8d7669cd195dfaa05db090947c069d12e54e613507c96666ae81477",
     "agents/reviewer-ui.md": "2cb34ce795dae49d4e744c9ae1b19bbd4f5194d3948222eb530ed06052e16e8c",
     "src/prompts/reviewer.ts": "4106c630c0d715831c2fce70ec20323704f1577060d75256a71ae89841c9f2c5",
-    "src/reviewRules.ts": "4d245d35703b7bedee31be51959e6ee9c490b357e16685dcd47f3124d251952c",
+    "src/reviewRules.ts": "af0715c28b3f4c26c16da66d62d03fcadb8f8f1daab301bc5030d005d60a3de6",
     "src/reviews.ts": "435feb1fce508f4e9a8bb803b29c1032b4dc57d257306dfdcbd05aa419cc09b8",
     "models": "883819d9d83b46e3fe240b8fb0068ee2603de2e97556844d7ee953e70a9eefbe"
   }

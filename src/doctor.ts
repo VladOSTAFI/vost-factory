@@ -60,46 +60,62 @@ export async function doctor(project: Project, deps: DoctorDeps = {}): Promise<F
     "Update Claude Code: npm install -g @anthropic-ai/claude-code@latest",
   );
 
-  const ext = await sh("gh", ["extension", "list"]);
-  findings.push(
-    ext.code === 0 && ext.stdout.includes("github/gh-stack")
-      ? { check: "gh stack", ok: true }
-      : { check: "gh stack", ok: false, fix: "gh extension install github/gh-stack" },
-  );
-
-  const auth = await sh("gh", ["auth", "status"]);
-  findings.push(
-    auth.code === 0 ? { check: "gh auth", ok: true } : { check: "gh auth", ok: false, fix: "gh auth login" },
-  );
-
-  const perm = await sh("gh", ["repo", "view", "--json", "viewerPermission", "-q", ".viewerPermission"]);
-  const level = perm.stdout.trim();
-  findings.push(
-    perm.code === 0 && ["WRITE", "MAINTAIN", "ADMIN"].includes(level)
-      ? { check: "push permission", ok: true, detail: level }
-      : {
-          check: "push permission",
-          ok: false,
-          fix: "You need write access to this repository on GitHub (and a GitHub remote); ask the owner or fork it.",
-        },
-  );
-
+  // read first: with publish "local" the GitHub-only checks are not needed; an unreadable config keeps them required
   let remote = "origin";
+  let local = false;
+  let configFinding: Finding | null = null;
   try {
-    remote = (await loadConfig(project)).config.remote;
-    findings.push({ check: "config", ok: true });
+    const { config } = await loadConfig(project);
+    remote = config.remote;
+    local = config.publish === "local";
+    configFinding = { check: "config", ok: true };
   } catch (e) {
     // no config file yet (init has not run) is not a finding; an invalid one is
     if (existsSync(join(project.vostDir, "config.json"))) {
-      findings.push({ check: "config", ok: false, detail: (e as Error).message, fix: "fix .vost/config.json (or run /vost:init again)" });
+      configFinding = { check: "config", ok: false, detail: (e as Error).message, fix: "fix .vost/config.json (or run /vost:init again)" };
     }
   }
-  const url = await sh("git", ["remote", "get-url", remote]);
-  findings.push(
-    url.code === 0
-      ? { check: "remote", ok: true, detail: `${remote} ${url.stdout.trim()}` }
-      : { check: "remote", ok: false, fix: `git remote add ${remote} <url>` },
-  );
+  const notNeeded = (check: string): Finding => ({ check, ok: true, detail: "not needed with publish: local" });
+
+  if (local) {
+    findings.push(notNeeded("gh stack"), notNeeded("gh auth"), notNeeded("push permission"));
+  } else {
+    const ext = await sh("gh", ["extension", "list"]);
+    findings.push(
+      ext.code === 0 && ext.stdout.includes("github/gh-stack")
+        ? { check: "gh stack", ok: true }
+        : { check: "gh stack", ok: false, fix: "gh extension install github/gh-stack" },
+    );
+
+    const auth = await sh("gh", ["auth", "status"]);
+    findings.push(
+      auth.code === 0 ? { check: "gh auth", ok: true } : { check: "gh auth", ok: false, fix: "gh auth login" },
+    );
+
+    const perm = await sh("gh", ["repo", "view", "--json", "viewerPermission", "-q", ".viewerPermission"]);
+    const level = perm.stdout.trim();
+    findings.push(
+      perm.code === 0 && ["WRITE", "MAINTAIN", "ADMIN"].includes(level)
+        ? { check: "push permission", ok: true, detail: level }
+        : {
+            check: "push permission",
+            ok: false,
+            fix: "You need write access to this repository on GitHub (and a GitHub remote); ask the owner or fork it.",
+          },
+    );
+  }
+
+  if (configFinding) findings.push(configFinding);
+  if (local) {
+    findings.push(notNeeded("remote"));
+  } else {
+    const url = await sh("git", ["remote", "get-url", remote]);
+    findings.push(
+      url.code === 0
+        ? { check: "remote", ok: true, detail: `${remote} ${url.stdout.trim()}` }
+        : { check: "remote", ok: false, fix: `git remote add ${remote} <url>` },
+    );
+  }
 
   const rerere = await sh("git", ["config", "--get", "rerere.enabled"]);
   findings.push(

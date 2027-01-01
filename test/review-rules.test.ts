@@ -6,7 +6,7 @@ import { loadConfig, parseConfig } from "../src/config.js";
 import { gate } from "../src/gate.js";
 import { updateJob } from "../src/job/store.js";
 import { BUILTIN_RULES, chooseReviewers, matchRules, stackDiff, type DiffFacts } from "../src/reviewRules.js";
-import { selectReviewers } from "../src/reviews.js";
+import { reviewsDir, selectReviewers } from "../src/reviews.js";
 import { prepareSlice, worktreePath } from "../src/worktrees.js";
 import { baseConfig, cleanupAfterEach, makeProject } from "./factory.js";
 import { git } from "./helpers.js";
@@ -162,6 +162,59 @@ describe("review-start chooses the reviewers", () => {
     const job = await t.reload();
     expect(job.reviewers).toBeNull();
     expect(selectReviewers(job)).toEqual(["reviewer-code", "reviewer-ui"]);
+  });
+});
+
+describe("the reviewer set never shrinks within a review cycle", () => {
+  const important = JSON.stringify({ verdict: "changes", findings: [{ slice: 1, severity: "important", file: "src/routes/next.ts", text: "open redirect" }] });
+  const pass = JSON.stringify({ verdict: "pass", findings: [] });
+
+  /** Round 1 selected code + security from a redirect; results written; then a fix that removes the redirect lines, gated. */
+  async function fixedRedirect(config: Record<string, unknown> = baseConfig(), securityResult = important) {
+    const t = await built({ "src/routes/next.ts": "a\nres.redirect(req.query.next)\nb\n" }, [], config);
+    const first = await startReview(t.project, await t.reload());
+    expect(first.reviewers!.map((r) => r.name)).toEqual(["reviewer-code", "reviewer-security"]);
+    const dir = reviewsDir(t.project, first, 1);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "reviewer-code.json"), pass);
+    writeFileSync(join(dir, "reviewer-security.json"), securityResult);
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, state: "building", round: 1, pendingFixes: [] }));
+    const wt = worktreePath(t.project, (await t.reload()).slices[0]!);
+    writeFileSync(join(wt, "src/routes/next.ts"), "a\nsendTo(safe(req.query.next))\nb\n");
+    git(wt, "add", "-A");
+    git(wt, "commit", "-q", "-m", "fix");
+    expect((await gate(t.project, await t.reload(), 1)).verdict).toBe("pass");
+    expect((await reviewersOf(t)).map((r) => r.name)).toEqual(["reviewer-code"]);
+    return t;
+  }
+
+  it("round 2 keeps reviewer-security after the fix removed the lines that selected it", async () => {
+    const t = await fixedRedirect();
+    const job = await startReview(t.project, await t.reload());
+    expect(job.reviewers!.map((r) => r.name)).toEqual(["reviewer-code", "reviewer-security"]);
+    expect(job.reviewers!.find((r) => r.name === "reviewer-security")).toMatchObject({ reasons: ["kept from round 1"], carried: false, incremental: null });
+    expect(readFileSync(join(t.project.jobsDir, t.job.id, "ledger.md"), "utf8")).toContain("- reviewer-security: kept from round 1");
+  });
+
+  it("with incrementalReview on, a kept reviewer with no findings whose rules the fix does not touch is carried", async () => {
+    const t = await fixedRedirect(baseConfig({ incrementalReview: true }), pass);
+    const job = await startReview(t.project, await t.reload());
+    expect(job.reviewers!.find((r) => r.name === "reviewer-security")).toMatchObject({ carried: true });
+    expect(job.reviewers!.find((r) => r.name === "reviewer-security")!.reasons[0]).toBe("kept from round 1");
+  });
+
+  it("with incrementalReview on, a kept reviewer with an important finding reruns", async () => {
+    const t = await fixedRedirect(baseConfig({ incrementalReview: true }));
+    const job = await startReview(t.project, await t.reload());
+    expect(job.reviewers!.find((r) => r.name === "reviewer-security")).toMatchObject({ carried: false });
+    expect(job.reviewers!.find((r) => r.name === "reviewer-security")!.incremental).not.toBeNull();
+  });
+
+  it("round 1 after feedback starts fresh from the selection", async () => {
+    const t = await fixedRedirect();
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, feedbackCycle: 1, round: 0 }));
+    const job = await startReview(t.project, await t.reload());
+    expect(job.reviewers!.map((r) => r.name)).toEqual(["reviewer-code"]);
   });
 });
 

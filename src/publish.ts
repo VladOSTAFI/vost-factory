@@ -169,13 +169,20 @@ export async function publish(project: Project, found: Job, opts: StackOpts = {}
 /**
  * publishing -> done without GitHub (`publish: "local"`). The same preconditions as `publish`, then every open slice's
  * branch must exist locally at its recorded head and the branches must form the stack (each parent is the head of
- * the branch below). The branches are listed in the ledger; nothing is pushed and `gh` is never run. Branches and
+ * the branch below), and no open slice may already have a PR (that job finishes on GitHub). The branches are listed in the ledger; nothing is pushed and `gh` is never run. Branches and
  * worktrees stay, so feedback can reopen the job cheaply.
  */
 export async function publishLocal(project: Project, found: Job): Promise<Job> {
   const job = await resolveJob(project, found.id);
   await preconditions(project, job);
   const slices = ordered(job);
+  const withPr = slices.filter((s) => s.pr !== null);
+  if (withPr.length > 0) {
+    const list = withPr.map((s) => `#${s.pr!.number} (slice ${s.n}, ${s.pr!.url})`).join(", ");
+    throw refused(
+      `job ${job.id} already has pull requests on GitHub: ${list}. Finishing it locally would leave them open with the code from before. Set "publish" back to "github" in .vost/config.json to publish it there (or cancel the job).`,
+    );
+  }
   const problems: string[] = [];
   for (const [i, s] of slices.entries()) {
     const tip = await gitOut(project.root, ["rev-parse", "--verify", "--quiet", `refs/heads/${s.branch}`]);

@@ -221,6 +221,24 @@ describe("publish in local mode", () => {
     expect((await t.reload()).state).toBe("publishing");
   });
 
+  it("is refused when an open slice already has a PR on GitHub, naming it and the setting", async () => {
+    const t = await publishing(2, false);
+    setPublish(t, "local");
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, slices: j.slices.map((s) => (s.n === 2 ? { ...s, pr: { number: 42, url: "https://github.com/a/b/pull/42" } } : s)) }));
+    const err = await publish(t.project, await t.reload(), opts).then(
+      () => null,
+      (e: unknown) => e as Error & { exitCode?: number },
+    );
+    expect(err?.message).toMatch(/#42/);
+    expect(err?.message).toMatch(/"publish" back to "github"/);
+    expect(err?.message).toContain(".vost/config.json");
+    expect(err?.exitCode).toBe(3);
+    expect((await t.reload()).state).toBe("publishing");
+    expect(t.gh.calls()).toEqual([]);
+    const ledger = join(jobDir(t.project, t.job.id), "ledger.md");
+    expect(existsSync(ledger) ? readFileSync(ledger, "utf8") : "").not.toContain("Finished locally");
+  });
+
   it("github mode with no remote never reaches done", async () => {
     const t = await publishing(1, false);
     writeFileSync(t.gh.script, JSON.stringify([{ match: "pr ", code: 1, stderr: "none of the git remotes point to a GitHub repository" }]));

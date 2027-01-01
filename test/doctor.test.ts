@@ -87,6 +87,44 @@ describe("doctor", () => {
     }
   });
 
+  describe("GitHub-only checks and the publish mode", () => {
+    const noGithub = {
+      "gh extension list": { stdout: "" },
+      "gh auth status": { code: 1 },
+      "gh repo view --json viewerPermission -q .viewerPermission": { code: 1 },
+      "git remote get-url origin": { code: 2 },
+    };
+    const withPublish = (publish: string) => {
+      const root = makeRepo();
+      mkdirSync(join(root, ".vost"), { recursive: true });
+      writeFileSync(join(root, ".vost", "config.json"), JSON.stringify({ schemaVersion: 1, checks: [{ name: "a", run: "true" }], publish }));
+      return root;
+    };
+    const githubOnly = ["gh stack", "gh auth", "push permission", "remote"];
+
+    it('with publish: "local" they are ok and say they are not needed', async () => {
+      const root = withPublish("local");
+      const f = await doctor(proj(root), deps(fake(noGithub)));
+      for (const name of githubOnly) expect(f.find((x) => x.check === name), name).toMatchObject({ ok: true, detail: "not needed with publish: local" });
+      expect(f.filter((x) => !x.ok && !x.warn)).toEqual([]);
+      const out: string[] = [];
+      expect(await main(["doctor"], { cwd: root, run: fake(noGithub), out: (s) => out.push(s), err: () => {} })).toBe(0);
+    });
+
+    it('with publish: "github" they still fail', async () => {
+      const root = withPublish("github");
+      const f = await doctor(proj(root), deps(fake(noGithub)));
+      for (const name of githubOnly) expect(f.find((x) => x.check === name)?.ok, name).toBe(false);
+    });
+
+    it("with an unreadable config they still fail", async () => {
+      const root = withPublish("somewhere");
+      const f = await doctor(proj(root), deps(fake(noGithub)));
+      expect(f.find((x) => x.check === "config")?.ok).toBe(false);
+      for (const name of githubOnly) expect(f.find((x) => x.check === name)?.ok, name).toBe(false);
+    });
+  });
+
   it("exits 4 when a required check fails and 0 when only warnings remain", async () => {
     const root = makeRepo();
     const call = (run: Runner) => {

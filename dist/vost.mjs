@@ -22776,10 +22776,11 @@ async function jobRuns(project, jobs, opts = {}) {
   }
   return out;
 }
+var RUNNER_START = /\bvost(?:\.mjs)?["']?\s+runner-start\b/;
 var isRunnerStart = (r) => r.type === "assistant" && Array.isArray(r.message?.content) && r.message.content.some((b) => {
   if (!b || typeof b !== "object") return false;
   const t = b;
-  return t.type === "tool_use" && t.name === "Bash" && typeof t.input?.command === "string" && t.input.command.includes("vost runner-start");
+  return t.type === "tool_use" && t.name === "Bash" && typeof t.input?.command === "string" && RUNNER_START.test(t.input.command);
 });
 async function orchestrationCost(project, opts = {}) {
   const root = opts.transcriptRoot ?? defaultTranscriptRoot();
@@ -22796,7 +22797,7 @@ async function orchestrationCost(project, opts = {}) {
     } catch {
       continue;
     }
-    if (!text2.includes("vost runner-start")) continue;
+    if (!text2.includes("runner-start")) continue;
     const r = readRows(text2);
     const at = r.rows.findIndex(isRunnerStart);
     if (at < 0) continue;
@@ -30755,36 +30756,50 @@ async function doctor(project, deps = {}) {
     MIN.claude,
     "Update Claude Code: npm install -g @anthropic-ai/claude-code@latest"
   );
-  const ext = await sh("gh", ["extension", "list"]);
-  findings.push(
-    ext.code === 0 && ext.stdout.includes("github/gh-stack") ? { check: "gh stack", ok: true } : { check: "gh stack", ok: false, fix: "gh extension install github/gh-stack" }
-  );
-  const auth = await sh("gh", ["auth", "status"]);
-  findings.push(
-    auth.code === 0 ? { check: "gh auth", ok: true } : { check: "gh auth", ok: false, fix: "gh auth login" }
-  );
-  const perm = await sh("gh", ["repo", "view", "--json", "viewerPermission", "-q", ".viewerPermission"]);
-  const level = perm.stdout.trim();
-  findings.push(
-    perm.code === 0 && ["WRITE", "MAINTAIN", "ADMIN"].includes(level) ? { check: "push permission", ok: true, detail: level } : {
-      check: "push permission",
-      ok: false,
-      fix: "You need write access to this repository on GitHub (and a GitHub remote); ask the owner or fork it."
-    }
-  );
   let remote = "origin";
+  let local = false;
+  let configFinding = null;
   try {
-    remote = (await loadConfig(project)).config.remote;
-    findings.push({ check: "config", ok: true });
+    const { config: config3 } = await loadConfig(project);
+    remote = config3.remote;
+    local = config3.publish === "local";
+    configFinding = { check: "config", ok: true };
   } catch (e) {
     if (existsSync12(join18(project.vostDir, "config.json"))) {
-      findings.push({ check: "config", ok: false, detail: e.message, fix: "fix .vost/config.json (or run /vost:init again)" });
+      configFinding = { check: "config", ok: false, detail: e.message, fix: "fix .vost/config.json (or run /vost:init again)" };
     }
   }
-  const url2 = await sh("git", ["remote", "get-url", remote]);
-  findings.push(
-    url2.code === 0 ? { check: "remote", ok: true, detail: `${remote} ${url2.stdout.trim()}` } : { check: "remote", ok: false, fix: `git remote add ${remote} <url>` }
-  );
+  const notNeeded = (check2) => ({ check: check2, ok: true, detail: "not needed with publish: local" });
+  if (local) {
+    findings.push(notNeeded("gh stack"), notNeeded("gh auth"), notNeeded("push permission"));
+  } else {
+    const ext = await sh("gh", ["extension", "list"]);
+    findings.push(
+      ext.code === 0 && ext.stdout.includes("github/gh-stack") ? { check: "gh stack", ok: true } : { check: "gh stack", ok: false, fix: "gh extension install github/gh-stack" }
+    );
+    const auth = await sh("gh", ["auth", "status"]);
+    findings.push(
+      auth.code === 0 ? { check: "gh auth", ok: true } : { check: "gh auth", ok: false, fix: "gh auth login" }
+    );
+    const perm = await sh("gh", ["repo", "view", "--json", "viewerPermission", "-q", ".viewerPermission"]);
+    const level = perm.stdout.trim();
+    findings.push(
+      perm.code === 0 && ["WRITE", "MAINTAIN", "ADMIN"].includes(level) ? { check: "push permission", ok: true, detail: level } : {
+        check: "push permission",
+        ok: false,
+        fix: "You need write access to this repository on GitHub (and a GitHub remote); ask the owner or fork it."
+      }
+    );
+  }
+  if (configFinding) findings.push(configFinding);
+  if (local) {
+    findings.push(notNeeded("remote"));
+  } else {
+    const url2 = await sh("git", ["remote", "get-url", remote]);
+    findings.push(
+      url2.code === 0 ? { check: "remote", ok: true, detail: `${remote} ${url2.stdout.trim()}` } : { check: "remote", ok: false, fix: `git remote add ${remote} <url>` }
+    );
+  }
   const rerere = await sh("git", ["config", "--get", "rerere.enabled"]);
   findings.push(
     rerere.stdout.trim() === "true" ? { check: "rerere", ok: true } : { check: "rerere", ok: false, warn: true, fix: "git config --global rerere.enabled true (reuses conflict resolutions when restacking)" }
@@ -32739,6 +32754,13 @@ async function publishLocal(project, found) {
   const job = await resolveJob(project, found.id);
   await preconditions(project, job);
   const slices = ordered(job);
+  const withPr = slices.filter((s) => s.pr !== null);
+  if (withPr.length > 0) {
+    const list3 = withPr.map((s) => `#${s.pr.number} (slice ${s.n}, ${s.pr.url})`).join(", ");
+    throw refused(
+      `job ${job.id} already has pull requests on GitHub: ${list3}. Finishing it locally would leave them open with the code from before. Set "publish" back to "github" in .vost/config.json to publish it there (or cancel the job).`
+    );
+  }
   const problems = [];
   for (const [i, s] of slices.entries()) {
     const tip = await gitOut(project.root, ["rev-parse", "--verify", "--quiet", `refs/heads/${s.branch}`]);
@@ -33080,6 +33102,15 @@ function chooseReviewers(job, diff, config3) {
   }
   return chosen;
 }
+var REVIEWER_ORDER = ["reviewer-code", "reviewer-security", "reviewer-ui"];
+function keepReviewers(chosen, previous, round) {
+  if (round < 2 || previous === null) return chosen;
+  const out = [...chosen];
+  for (const p of previous) {
+    if (!out.some((c) => c.name === p.name)) out.push({ name: p.name, reasons: [`kept from round ${round - 1}`] });
+  }
+  return out.sort((a, b) => REVIEWER_ORDER.indexOf(a.name) - REVIEWER_ORDER.indexOf(b.name));
+}
 
 // src/commands/review-start.ts
 async function startReview(project, found) {
@@ -33103,7 +33134,7 @@ ${describeDirt(dirt)}`,
     );
   }
   const diff = await stackDiff(project, job);
-  let reviewers = chooseReviewers(job, diff, config3).map((r) => ({ ...r, carried: false, incremental: null }));
+  let reviewers = keepReviewers(chooseReviewers(job, diff, config3), job.reviewers, reviewRound(job)).map((r) => ({ ...r, carried: false, incremental: null }));
   let fastPathExit = job.fastPathExit;
   if (job.fast) {
     if (fastPathExit === null) {
