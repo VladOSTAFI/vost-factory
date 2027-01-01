@@ -1,6 +1,6 @@
 import type { Command } from "../cli.js";
 import { loadConfig } from "../config.js";
-import { jobCosts, overBudget } from "../cost.js";
+import { jobRuns, overBudget, type JobCost } from "../cost.js";
 import { blockJob } from "../job/blocking.js";
 import type { Job } from "../job/schema.js";
 import { usageError } from "../errors.js";
@@ -20,11 +20,11 @@ const COSTED = ["queued", "building", "reviewing", "publishing", "pr_review", "b
  * Reads the cost of the active jobs from the transcripts, records it in job.json, and blocks a job
  * whose known cost passed the limit. A cost that cannot be read changes nothing.
  */
-async function refreshCosts(project: Project, jobs: Job[], max: number | null) {
+export async function refreshCosts(project: Project, jobs: Job[], max: number | null) {
   const byJob: Record<string, number | null> = {};
   let blockedAny = false;
   const active = jobs.filter((j) => COSTED.includes(j.state));
-  const costs = active.length > 0 ? await jobCosts(project, active).catch(() => new Map<string, number | null>()) : new Map<string, number | null>();
+  const costs = active.length > 0 ? await jobRuns(project, active).catch(() => new Map<string, JobCost>()) : new Map<string, JobCost>();
   for (const j of active) {
     try {
       blockedAny = (await costOne(project, j, costs.get(j.id) ?? null, max, byJob)) || blockedAny;
@@ -35,11 +35,17 @@ async function refreshCosts(project: Project, jobs: Job[], max: number | null) {
   return { byJob, blockedAny };
 }
 
-async function costOne(project: Project, j: Job, cost: number | null, max: number | null, byJob: Record<string, number | null>): Promise<boolean> {
+async function costOne(project: Project, j: Job, jc: JobCost | null, max: number | null, byJob: Record<string, number | null>): Promise<boolean> {
   let blockedAny = false;
   {
+    const cost = jc?.total ?? null;
     byJob[j.id] = cost;
-    if (cost !== null && cost !== j.costUsd) await updateJob(project, j.id, (x) => ({ ...x, costUsd: cost }));
+    // runs are written only when they changed, so a second refresh with the same data leaves updatedAt alone
+    const runsChanged = jc !== null && jc.runs.length > 0 && JSON.stringify(jc.runs) !== JSON.stringify(j.runs);
+    const costChanged = cost !== null && cost !== j.costUsd;
+    if (runsChanged || costChanged) {
+      await updateJob(project, j.id, (x) => ({ ...x, ...(costChanged ? { costUsd: cost } : {}), ...(runsChanged ? { runs: jc.runs } : {}) }));
+    }
     if (BLOCKABLE.includes(j.state) && overBudget(max, j, cost)) {
       const limit = max! + j.costExtraUsd;
       const reason = `The job has cost $${cost!.toFixed(2)}, which passed its limit of $${limit.toFixed(2)} (maxCostUsdPerJob).`;
