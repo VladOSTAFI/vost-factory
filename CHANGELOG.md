@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1
+
+Fixed:
+
+1. Reviewer selection reads paths that git C-quotes (a double quote, backslash, tab or other control character in the file name), so path rules no longer miss them.
+2. A fast-path job whose `plan.md` cannot be read waits instead of starting an implementer on a brief that may not exist.
+3. The review eval guard also covers `src/commands/review-start.ts`.
+
 ## 1.3.0
 
 Goal: lower the cost of a job without losing what the final review catches.

@@ -4,8 +4,9 @@
     "agents/reviewer-code.md": "29321a89b5fd101a6a27354879f280ade98ee93e6a1300721213bf8a351636db",
     "agents/reviewer-security.md": "8a66c61fe8d7669cd195dfaa05db090947c069d12e54e613507c96666ae81477",
     "agents/reviewer-ui.md": "2cb34ce795dae49d4e744c9ae1b19bbd4f5194d3948222eb530ed06052e16e8c",
+    "src/commands/review-start.ts": "adf6c521a468dc14189433201d36d81d8d68fe0afca998d4b53d1696cbb15f7d",
     "src/prompts/reviewer.ts": "4106c630c0d715831c2fce70ec20323704f1577060d75256a71ae89841c9f2c5",
-    "src/reviewRules.ts": "af0715c28b3f4c26c16da66d62d03fcadb8f8f1daab301bc5030d005d60a3de6",
+    "src/reviewRules.ts": "8ec9ffc1941758395c7ab23b417be9a47d726b6fedf6e4187aeae5c5b0d0ffec",
     "src/reviews.ts": "435feb1fce508f4e9a8bb803b29c1032b4dc57d257306dfdcbd05aa419cc09b8",
     "models": "883819d9d83b46e3fe240b8fb0068ee2603de2e97556844d7ee953e70a9eefbe"
   }

@@ -86,10 +86,9 @@ export function sliceLeadPrompt(env: NextEnv, job: Job, slice: Slice, config: Co
 }
 
 /** The prompt of the implementer that builds a fast job's one task directly, with no slice-lead. */
-export function fastImplementerPrompt(env: NextEnv, job: Job, slice: Slice, settings: Settings): string {
+export function fastImplementerPrompt(env: NextEnv, job: Job, slice: Slice, settings: Settings, k: number): string {
   const dir = jobDir(env.project, job.id);
   const sliceDir = join(dir, "slices", String(slice.n));
-  const k = env.sliceTasks?.[job.id]?.[0] ?? 1;
   const lines = [
     ...promptHeader(env.project, job, slice, `${slice.n} of ${job.slices.length}: ${slice.title}`, "implementation", slice.attempt + 1),
     `Brief: ${briefPath(env.project, job, slice.n, k)}`,
@@ -195,6 +194,11 @@ function sliceAction(env: NextEnv, job: Job, config: Config): Action {
       }
       if (slice.parentCommit === null || env.briefsMissing?.[job.id]) return { ...base, key: `prepare:${job.id}:${n}`, kind: "cli", args: ["prepare", job.id, n] };
       if (job.fast) {
+        // the one task comes from plan.md; when it cannot be read the brief is unknown, so no agent is started
+        const k = env.sliceTasks?.[job.id]?.[0];
+        if (k === undefined) {
+          return { ...base, key: `wait:${job.id}`, kind: "waiting", reason: "plan.md cannot be read, so the fast-path task is unknown; fix plan.md or answer the job" };
+        }
         const settings = jobSettings(job, config);
         const model = dispatchModel(settings.models.implementer);
         return {
@@ -203,7 +207,7 @@ function sliceAction(env: NextEnv, job: Job, config: Config): Action {
           kind: "agent",
           agent: "vost:implementer",
           ...(model === undefined ? {} : { model }),
-          prompt: fastImplementerPrompt(env, job, slice, settings),
+          prompt: fastImplementerPrompt(env, job, slice, settings, k),
           after: ["slice-done", job.id, n],
         };
       }

@@ -96,6 +96,52 @@ export async function stackChangedLines(project: Project, job: Job): Promise<num
   }, 0);
 }
 
+const SIMPLE_ESCAPES: Record<string, number> = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, '"': 34, "\\": 92 };
+
+/** Reads a git C-quoted string ("...") from the start of `s`: its decoded text and the index after the closing quote, or null. */
+function readQuoted(s: string): { text: string; end: number } | null {
+  if (!s.startsWith('"')) return null;
+  const bytes: number[] = [];
+  let i = 1;
+  while (i < s.length) {
+    const c = s[i]!;
+    if (c === '"') return { text: Buffer.from(bytes).toString("utf8"), end: i + 1 };
+    if (c === "\\") {
+      const next = s[i + 1] ?? "";
+      const oct = /^[0-7]{1,3}/.exec(s.slice(i + 1, i + 4));
+      if (oct) {
+        bytes.push(parseInt(oct[0], 8) & 0xff);
+        i += 1 + oct[0].length;
+        continue;
+      }
+      const simple = SIMPLE_ESCAPES[next];
+      if (simple !== undefined) {
+        bytes.push(simple);
+        i += 2;
+        continue;
+      }
+      bytes.push(92);
+      i += 1;
+      continue;
+    }
+    bytes.push(...Buffer.from(c, "utf8"));
+    i += 1;
+  }
+  return null;
+}
+
+/** Decodes a path that git C-quoted ("a/we\"ird.ts", octal \NNN bytes as UTF-8); a path that is not quoted comes back unchanged. */
+export function unquoteGitPath(s: string): string {
+  const q = readQuoted(s);
+  return q && q.end === s.length ? q.text : s;
+}
+
+/** The path of a `--- ` / `+++ ` line's operand, without its a/ or b/ prefix; null for /dev/null or a line that is no path. */
+function operandPath(operand: string, prefix: "a/" | "b/"): string | null {
+  const p = unquoteGitPath(operand);
+  return p.startsWith(prefix) ? p.slice(2) : null;
+}
+
 /** Every changed path gets an entry (deleted, binary, renamed: the old path too, since the diff runs with --no-renames). */
 export function parseDiff(text: string): DiffFacts {
   const files: DiffFacts["files"] = [];
@@ -104,14 +150,20 @@ export function parseDiff(text: string): DiffFacts {
   for (const l of text.split("\n")) {
     if (l.startsWith("diff --git ")) {
       inHunk = false;
-      // "a/<p> b/<p>" (no renames): the path is the same on both sides, even when it holds spaces
+      // "a/<p> b/<p>" (no renames): the path is the same on both sides, even when it holds spaces; git C-quotes both sides when the path needs it
       const rest = l.slice("diff --git ".length);
+      const q = readQuoted(rest);
       const n = (rest.length - 5) / 2;
-      current = Number.isInteger(n) && n > 0 && !rest.startsWith('"') ? { path: rest.slice(2, 2 + n), added: [] } : null;
+      const path = q ? (q.text.startsWith("a/") ? q.text.slice(2) : null) : Number.isInteger(n) && n > 0 ? rest.slice(2, 2 + n) : null;
+      current = path ? { path, added: [] } : null;
       if (current) files.push(current);
-    } else if (!inHunk && current === null && l.startsWith("+++ b/")) {
-      current = { path: l.slice(6), added: [] };
-      files.push(current);
+    } else if (!inHunk && current === null && (l.startsWith("+++ ") || l.startsWith("--- "))) {
+      // the header could not be read: take the path from the ---/+++ lines (a deleted file only has the --- path)
+      const path = operandPath(l.slice(4), l.startsWith("+++ ") ? "b/" : "a/");
+      if (path) {
+        current = { path, added: [] };
+        files.push(current);
+      }
     } else if (l.startsWith("@@")) {
       inHunk = true;
     } else if (inHunk && current && l.startsWith("+")) {

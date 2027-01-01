@@ -24,6 +24,7 @@ const reviewCases = cases.filter((c) => c.name.startsWith("review-")).map((c) =>
 function guardedHashes(): Record<string, string> {
   const files = [
     ...readdirSync(join(root, "agents")).filter((f) => /^reviewer-.*\.md$/.test(f)).map((f) => `agents/${f}`),
+    "src/commands/review-start.ts",
     "src/prompts/reviewer.ts",
     "src/reviewRules.ts",
     "src/reviews.ts",
@@ -68,6 +69,12 @@ describe("plugin evals", () => {
   it("has a baseline entry per review case", () => {
     const baseline = JSON.parse(readFileSync(join(dir, "review-baseline.json"), "utf8")) as { cases: Record<string, unknown> };
     expect(Object.keys(baseline.cases).sort()).toEqual([...reviewCases].sort());
+  });
+
+  it("guards src/commands/review-start.ts (the reviewer-selection glue)", () => {
+    expect(Object.keys(guardedHashes())).toContain("src/commands/review-start.ts");
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, "review-guard.json"), "utf8")).hashes)).toContain("src/commands/review-start.ts");
+    expect(readFileSync(join(root, "scripts/review-evals.mjs"), "utf8")).toContain('"src/commands/review-start.ts"');
   });
 
   it("guards the reviewer files, prompts, selection code and default models (run `node scripts/review-evals.mjs accept` after a change)", () => {

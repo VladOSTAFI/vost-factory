@@ -342,6 +342,23 @@ describe("the fast path", () => {
   const P = "p".repeat(40);
   const building = (over: Record<string, unknown> = {}) => slice(1, { state: "building", parentCommit: P, headCommit: P, ...over });
 
+  it("a fast building job whose tasks are unknown (plan.md unreadable) waits instead of naming a brief", () => {
+    const j = job(1, "building", [building()], { fast: true });
+    for (const e of [env, { ...env, sliceTasks: {} }, { ...env, sliceTasks: { "001-job": [] } }]) {
+      const a = nextActions([j], cfg(), [], e);
+      expect(a).toHaveLength(1);
+      expect(a[0]).toMatchObject({ key: "wait:001-job", kind: "waiting" });
+      expect((a[0] as { reason: string }).reason).toContain("plan.md cannot be read");
+      expect(a.some((x) => x.kind === "agent")).toBe(false);
+    }
+  });
+
+  it("with the tasks known, the fast implementer names the brief of the first task", () => {
+    const j = job(1, "building", [building()], { fast: true });
+    const a = nextActions([j], cfg(), [], { ...env, sliceTasks: { "001-job": [7] } });
+    expect((a[0] as { prompt: string }).prompt).toContain("task-7-brief.md");
+  });
+
   it("a fast building job gets an implementer action and never a slice-lead", () => {
     const j = job(1, "building", [building()], { fast: true });
     const a = nextActions([j], cfg(), [], { ...env, sliceTasks: { "001-job": [4] } });
@@ -367,7 +384,7 @@ describe("the fast path", () => {
   it("a retry after a failed gate names the gate log and is attempt 2", () => {
     const gate = { verdict: "fail", commit: "h".repeat(40), parent: P, configSha256: "c" };
     const j = job(1, "building", [building({ attempt: 1, gateLog: 1, gate })], { fast: true });
-    const prompt = (nextActions([j], cfg(), [], env)[0] as { prompt: string }).prompt;
+    const prompt = (nextActions([j], cfg(), [], { ...env, sliceTasks: { "001-job": [1] } })[0] as { prompt: string }).prompt;
     expect(prompt).toContain("Attempt: 2");
     expect(prompt).toContain("/w/app/.vost/jobs/001-job/slices/1/gate-1.log");
   });

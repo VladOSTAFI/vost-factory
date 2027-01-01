@@ -96,6 +96,7 @@ export default JSON.stringify({ reviewerCode: m.reviewerCode, reviewerSecurity: 
 async function currentHashes() {
   const files = [
     ...readdirSync(join(root, "agents")).filter((f) => /^reviewer-.*\.md$/.test(f)).map((f) => `agents/${f}`),
+    "src/commands/review-start.ts",
     "src/prompts/reviewer.ts",
     "src/reviewRules.ts",
     "src/reviews.ts",

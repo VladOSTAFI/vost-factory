@@ -22533,7 +22533,7 @@ ${message.trim() || "(no message)"}`,
 // .claude-plugin/plugin.json
 var plugin_default = {
   name: "vost",
-  version: "1.3.0",
+  version: "1.3.1",
   description: "A personal software factory: requirements to approved design and plan to stacked draft PRs that passed checks and review.",
   author: { name: "vlad-ostafi" },
   license: "MIT",
@@ -31780,10 +31780,9 @@ function sliceLeadPrompt(env, job, slice, config3) {
   lines.push("Write your result and reports only to the absolute paths above, never in the worktree.");
   return lines.join("\n");
 }
-function fastImplementerPrompt(env, job, slice, settings) {
+function fastImplementerPrompt(env, job, slice, settings, k) {
   const dir = jobDir(env.project, job.id);
   const sliceDir2 = join25(dir, "slices", String(slice.n));
-  const k = env.sliceTasks?.[job.id]?.[0] ?? 1;
   const lines = [
     ...promptHeader(env.project, job, slice, `${slice.n} of ${job.slices.length}: ${slice.title}`, "implementation", slice.attempt + 1),
     `Brief: ${briefPath(env.project, job, slice.n, k)}`,
@@ -31871,6 +31870,10 @@ function sliceAction(env, job, config3) {
       }
       if (slice.parentCommit === null || env.briefsMissing?.[job.id]) return { ...base, key: `prepare:${job.id}:${n}`, kind: "cli", args: ["prepare", job.id, n] };
       if (job.fast) {
+        const k = env.sliceTasks?.[job.id]?.[0];
+        if (k === void 0) {
+          return { ...base, key: `wait:${job.id}`, kind: "waiting", reason: "plan.md cannot be read, so the fast-path task is unknown; fix plan.md or answer the job" };
+        }
         const settings = jobSettings(job, config3);
         const model = dispatchModel(settings.models.implementer);
         return {
@@ -31879,7 +31882,7 @@ function sliceAction(env, job, config3) {
           kind: "agent",
           agent: "vost:implementer",
           ...model === void 0 ? {} : { model },
-          prompt: fastImplementerPrompt(env, job, slice, settings),
+          prompt: fastImplementerPrompt(env, job, slice, settings, k),
           after: ["slice-done", job.id, n]
         };
       }
@@ -33046,6 +33049,45 @@ async function stackChangedLines(project, job) {
     return sum + (Number(a) || 0) + (Number(d) || 0);
   }, 0);
 }
+var SIMPLE_ESCAPES = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, '"': 34, "\\": 92 };
+function readQuoted(s) {
+  if (!s.startsWith('"')) return null;
+  const bytes = [];
+  let i = 1;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '"') return { text: Buffer.from(bytes).toString("utf8"), end: i + 1 };
+    if (c === "\\") {
+      const next = s[i + 1] ?? "";
+      const oct = /^[0-7]{1,3}/.exec(s.slice(i + 1, i + 4));
+      if (oct) {
+        bytes.push(parseInt(oct[0], 8) & 255);
+        i += 1 + oct[0].length;
+        continue;
+      }
+      const simple = SIMPLE_ESCAPES[next];
+      if (simple !== void 0) {
+        bytes.push(simple);
+        i += 2;
+        continue;
+      }
+      bytes.push(92);
+      i += 1;
+      continue;
+    }
+    bytes.push(...Buffer.from(c, "utf8"));
+    i += 1;
+  }
+  return null;
+}
+function unquoteGitPath(s) {
+  const q = readQuoted(s);
+  return q && q.end === s.length ? q.text : s;
+}
+function operandPath(operand, prefix) {
+  const p = unquoteGitPath(operand);
+  return p.startsWith(prefix) ? p.slice(2) : null;
+}
 function parseDiff(text2) {
   const files = [];
   let current = null;
@@ -33054,12 +33096,17 @@ function parseDiff(text2) {
     if (l.startsWith("diff --git ")) {
       inHunk = false;
       const rest = l.slice("diff --git ".length);
+      const q = readQuoted(rest);
       const n = (rest.length - 5) / 2;
-      current = Number.isInteger(n) && n > 0 && !rest.startsWith('"') ? { path: rest.slice(2, 2 + n), added: [] } : null;
+      const path = q ? q.text.startsWith("a/") ? q.text.slice(2) : null : Number.isInteger(n) && n > 0 ? rest.slice(2, 2 + n) : null;
+      current = path ? { path, added: [] } : null;
       if (current) files.push(current);
-    } else if (!inHunk && current === null && l.startsWith("+++ b/")) {
-      current = { path: l.slice(6), added: [] };
-      files.push(current);
+    } else if (!inHunk && current === null && (l.startsWith("+++ ") || l.startsWith("--- "))) {
+      const path = operandPath(l.slice(4), l.startsWith("+++ ") ? "b/" : "a/");
+      if (path) {
+        current = { path, added: [] };
+        files.push(current);
+      }
     } else if (l.startsWith("@@")) {
       inHunk = true;
     } else if (inHunk && current && l.startsWith("+")) {

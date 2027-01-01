@@ -5,7 +5,7 @@ import { startReview } from "../src/commands/review-start.js";
 import { loadConfig, parseConfig } from "../src/config.js";
 import { gate } from "../src/gate.js";
 import { updateJob } from "../src/job/store.js";
-import { BUILTIN_RULES, chooseReviewers, matchRules, stackDiff, type DiffFacts } from "../src/reviewRules.js";
+import { BUILTIN_RULES, chooseReviewers, matchRules, stackDiff, unquoteGitPath, type DiffFacts } from "../src/reviewRules.js";
 import { reviewsDir, selectReviewers } from "../src/reviews.js";
 import { prepareSlice, worktreePath } from "../src/worktrees.js";
 import { baseConfig, cleanupAfterEach, makeProject } from "./factory.js";
@@ -219,7 +219,7 @@ describe("the reviewer set never shrinks within a review cycle", () => {
 });
 
 describe("changed paths without added lines", () => {
-  const diffOf = async (setup: (dir: string) => void, base: Record<string, string>) => {
+  const factsAndReviewers = async (setup: (dir: string) => void, base: Record<string, string>) => {
     const t = await makeProject(baseConfig(), 1);
     await prepareSlice(t.project, await t.reload(), 1);
     const dir = worktreePath(t.project, (await t.reload()).slices[0]!);
@@ -240,14 +240,28 @@ describe("changed paths without added lines", () => {
     const head = git(dir, "rev-parse", "HEAD");
     const job = await updateJob(t.project, t.job.id, (j) => ({ ...j, slices: j.slices.map((s) => ({ ...s, headCommit: head })) }));
     const { config } = await loadConfig(t.project);
-    return chooseReviewers(job, await stackDiff(t.project, job), config).map((r) => r.name);
+    const facts = await stackDiff(t.project, job);
+    return { facts, names: chooseReviewers(job, facts, config).map((r) => r.name) };
   };
+  const diffOf = async (setup: (dir: string) => void, base: Record<string, string>) => (await factsAndReviewers(setup, base)).names;
 
   it("deleting src/auth/guard.ts selects reviewer-security", async () => {
     expect(await diffOf((d) => git(d, "rm", "-q", "src/auth/guard.ts"), { "src/auth/guard.ts": "x\n" })).toContain("reviewer-security");
   });
   it("renaming src/middleware/x.ts away selects reviewer-security (old path)", async () => {
     expect(await diffOf((d) => { mkdirSync(join(d, "src/lib"), { recursive: true }); git(d, "mv", "src/middleware/x.ts", "src/lib/x.ts"); }, { "src/middleware/x.ts": "x\n" })).toContain("reviewer-security");
+  });
+  it("git-quoted paths (a double quote, a tab) are unquoted: a deleted src/auth/we\"ird.ts and an edited src/auth/tab\tname.ts", async () => {
+    const { facts, names } = await factsAndReviewers(
+      (d) => {
+        git(d, "rm", "-q", 'src/auth/we"ird.ts');
+        writeFileSync(join(d, "src/auth/tab\tname.ts"), "one\ntwo\n");
+      },
+      { 'src/auth/we"ird.ts': "x\n", "src/auth/tab\tname.ts": "one\n" },
+    );
+    expect(facts.files.map((f) => f.path).sort()).toEqual(['src/auth/tab\tname.ts', 'src/auth/we"ird.ts']);
+    expect(facts.files.find((f) => f.path === "src/auth/tab\tname.ts")!.added).toEqual(["two"]);
+    expect(names).toContain("reviewer-security");
   });
   it("a binary .png under components/ selects reviewer-ui", async () => {
     expect(await diffOf((d) => writeFileSync(join(d, "src/components/a.png"), Buffer.from([0, 1, 2, 0, 255])), { "src/components/.keep": "" })).toContain("reviewer-ui");
@@ -292,5 +306,20 @@ describe("the fast path exit", () => {
   it("a job that is not fast never exits", async () => {
     const t = await built({ "src/big.txt": "x\n".repeat(301) });
     expect((await startReview(t.project, await t.reload())).fastPathExit).toBeNull();
+  });
+});
+
+describe("unquoteGitPath", () => {
+  it("leaves an unquoted path alone", () => {
+    expect(unquoteGitPath("src/a b.ts")).toBe("src/a b.ts");
+  });
+  it("decodes the C escapes", () => {
+    expect(unquoteGitPath('"a/we\\"ird.ts"')).toBe('a/we"ird.ts');
+    expect(unquoteGitPath('"b/src/a\\tb.ts"')).toBe("b/src/a\tb.ts");
+    expect(unquoteGitPath('"x\\\\y\\n\\r\\a\\b\\f\\v"')).toBe("x\\y\n\r\x07\b\f\v");
+  });
+  it("decodes octal escapes as UTF-8 bytes", () => {
+    expect(unquoteGitPath('"caf\\303\\251.ts"')).toBe("café.ts");
+    expect(unquoteGitPath('"\\342\\202\\254"')).toBe("\u20ac");
   });
 });
