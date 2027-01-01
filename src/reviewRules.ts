@@ -53,8 +53,14 @@ export const BUILTIN_RULES: { security: Rule[]; ui: Rule[] } = {
   ],
 };
 
-/** A line is cut to this length before matching, so no pattern can run for long on a minified file. */
-const MAX_LINE = 5000;
+/** A long line is matched in overlapping windows, so no pattern can run for long on a minified file and no keyword is missed. */
+const WINDOW = 5000;
+const STEP = 4000;
+function lineMatches(re: RegExp, l: string): boolean {
+  if (l.length <= WINDOW) return re.test(l);
+  for (let i = 0; i < l.length; i += STEP) if (re.test(l.slice(i, i + WINDOW))) return true;
+  return false;
+}
 
 /** `git diff -U0` from the parent of the lowest open slice to the head of the top open slice, per file. */
 export async function stackDiff(project: Project, job: Job): Promise<DiffFacts> {
@@ -62,23 +68,27 @@ export async function stackDiff(project: Project, job: Job): Promise<DiffFacts> 
   const from = open[0]?.parentCommit;
   const to = open[open.length - 1]?.headCommit;
   if (!from || !to) return { files: [] };
-  const r = await run("git", ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", from, to], { cwd: project.root, timeoutMs: 60_000 });
+  const r = await run("git", ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", from, to], { cwd: project.root, timeoutMs: 60_000 });
   if (r.code !== 0) throw refused(`cannot compute the diff of the stack (${from.slice(0, 8)}..${to.slice(0, 8)}): ${r.stderr.trim() || "git failed"}`);
   return parseDiff(r.stdout);
 }
 
+/** Every changed path gets an entry (deleted, binary, renamed: the old path too, since the diff runs with --no-renames). */
 export function parseDiff(text: string): DiffFacts {
   const files: DiffFacts["files"] = [];
   let current: DiffFacts["files"][number] | null = null;
   let inHunk = false;
   for (const l of text.split("\n")) {
     if (l.startsWith("diff --git ")) {
-      current = null;
       inHunk = false;
-    } else if (!inHunk && l.startsWith("+++ ")) {
-      const p = l.slice(4);
-      current = p === "/dev/null" ? null : { path: p.replace(/^b\//, ""), added: [] };
+      // "a/<p> b/<p>" (no renames): the path is the same on both sides, even when it holds spaces
+      const rest = l.slice("diff --git ".length);
+      const n = (rest.length - 5) / 2;
+      current = Number.isInteger(n) && n > 0 && !rest.startsWith('"') ? { path: rest.slice(2, 2 + n), added: [] } : null;
       if (current) files.push(current);
+    } else if (!inHunk && current === null && l.startsWith("+++ b/")) {
+      current = { path: l.slice(6), added: [] };
+      files.push(current);
     } else if (l.startsWith("@@")) {
       inHunk = true;
     } else if (inHunk && current && l.startsWith("+")) {
@@ -103,7 +113,7 @@ export function matchRules(diff: DiffFacts, rules: Rule[]): string[] {
     const re = rule.pattern !== undefined ? regexOf(rule.pattern) : null;
     for (const f of diff.files) {
       if (inPath && !inPath(f.path)) continue;
-      if (re && !f.added.some((l) => re.test(l.length > MAX_LINE ? l.slice(0, MAX_LINE) : l))) continue;
+      if (re && !f.added.some((l) => lineMatches(re, l))) continue;
       reasons.push(`diff: ${rule.name} in ${f.path}`);
     }
   }

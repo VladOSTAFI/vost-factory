@@ -110,6 +110,11 @@ describe("matchRules", () => {
     expect(Date.now() - start).toBeLessThan(1000);
   });
 
+  it("a keyword deep in a 20 000-character line is found", () => {
+    const l = `${"x".repeat(15_000)} res.redirect(next)${"y".repeat(5000)}`;
+    expect(matchRules(facts("a.ts", l), BUILTIN_RULES.security)).toContain("diff: res.redirect in a.ts");
+  });
+
   it("an invalid regular expression in the config fails validation", () => {
     expect(() => parseConfig(baseConfig({ reviewRules: { ui: [{ name: "bad", pattern: "(" }] } }))).toThrow(/pattern/);
   });
@@ -157,5 +162,41 @@ describe("review-start chooses the reviewers", () => {
     const job = await t.reload();
     expect(job.reviewers).toBeNull();
     expect(selectReviewers(job)).toEqual(["reviewer-code", "reviewer-ui"]);
+  });
+});
+
+describe("changed paths without added lines", () => {
+  const diffOf = async (setup: (dir: string) => void, base: Record<string, string>) => {
+    const t = await makeProject(baseConfig(), 1);
+    await prepareSlice(t.project, await t.reload(), 1);
+    const dir = worktreePath(t.project, (await t.reload()).slices[0]!);
+    const write = (files: Record<string, string>) => {
+      for (const [f, body] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, f)), { recursive: true });
+        writeFileSync(join(dir, f), body);
+      }
+    };
+    write(base);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    const parent = git(dir, "rev-parse", "HEAD");
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, slices: j.slices.map((s) => ({ ...s, parentCommit: parent })) }));
+    setup(dir);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "change");
+    const head = git(dir, "rev-parse", "HEAD");
+    const job = await updateJob(t.project, t.job.id, (j) => ({ ...j, slices: j.slices.map((s) => ({ ...s, headCommit: head })) }));
+    const { config } = await loadConfig(t.project);
+    return chooseReviewers(job, await stackDiff(t.project, job), config).map((r) => r.name);
+  };
+
+  it("deleting src/auth/guard.ts selects reviewer-security", async () => {
+    expect(await diffOf((d) => git(d, "rm", "-q", "src/auth/guard.ts"), { "src/auth/guard.ts": "x\n" })).toContain("reviewer-security");
+  });
+  it("renaming src/middleware/x.ts away selects reviewer-security (old path)", async () => {
+    expect(await diffOf((d) => { mkdirSync(join(d, "src/lib"), { recursive: true }); git(d, "mv", "src/middleware/x.ts", "src/lib/x.ts"); }, { "src/middleware/x.ts": "x\n" })).toContain("reviewer-security");
+  });
+  it("a binary .png under components/ selects reviewer-ui", async () => {
+    expect(await diffOf((d) => writeFileSync(join(d, "src/components/a.png"), Buffer.from([0, 1, 2, 0, 255])), { "src/components/.keep": "" })).toContain("reviewer-ui");
   });
 });
