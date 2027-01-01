@@ -17,6 +17,12 @@ describe("cli", () => {
     expect(c.err.join("")).toContain("frobnicate");
   });
 
+  it("lists cost in the usage", async () => {
+    const c = capture();
+    await main(["--help"], c.ctx);
+    expect(c.err.join("")).toContain("vost cost");
+  });
+
   it("vost --version prints the version from plugin.json", async () => {
     const c = capture();
     const code = await main(["--version"], c.ctx);

@@ -1,3 +1,4 @@
+import { main } from "../src/cli.js";
 import { request } from "node:http";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -97,6 +98,22 @@ describe("dashboard server", () => {
     expect(r.body).not.toMatch(/https?:\/\//);
     expect(r.body).toContain("/api/jobs");
     expect(r.body).toContain("3000");
+    expect(r.body).toContain("<h3>Cost</h3>");
+    expect(r.body).toContain('id="p-cost"');
+    expect(r.body).not.toMatch(/\sstyle="/);
+  });
+
+  it("the job detail has the stage rows and the notes", async () => {
+    const { project, job } = await makeProject();
+    await updateJob(project, job.id, (j) => ({
+      ...j,
+      runs: [{ stage: "implementation", agent: null, model: "claude-opus-5-5", attempt: 1, startedAt: null, endedAt: null, tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.5 }],
+    }));
+    const d = await serve(project);
+    const detail = JSON.parse((await raw(d.port, `/api/jobs/${job.id}`)).body);
+    expect(detail.stages.map((s: { stage: string }) => s.stage)).toEqual(["design", "plan", "implementation", "gate"]);
+    expect(detail.stages[2]).toMatchObject({ runs: 1, costUsd: 0.5, durationSec: null });
+    expect(detail.costNotes).toEqual(["n/a: runs in your session", "durations overlap; cost and tokens add up"]);
   });
 
   it("an empty project returns an empty board; details and files come from the job folder", async () => {
@@ -218,5 +235,25 @@ describe("dashboard files", () => {
     const big = await raw(d.port, `/api/jobs/${job.id}/files/ledger.md`);
     expect(big.body.length).toBeLessThan(1_000_100);
     expect(big.body).toContain("[truncated]");
+  });
+});
+
+describe("dashboard and status for a job finished locally", () => {
+  it("says Finished locally, lists the branches and offers feedback", async () => {
+    const { project, job, repo } = await makeProject();
+    const done = await updateJob(project, job.id, (j) => ({ ...j, state: "done", publishedLocally: true }));
+    expect(renderCard(done, new Date())).toContain("Finished locally");
+    expect(renderCard({ ...done, publishedLocally: false }, new Date())).not.toContain("Finished locally");
+    expect(nextCommands(done)[0]!.command).toBe(`/vost:feedback ${job.id} <what to change>`);
+    const d = await serve(project);
+    const detail = JSON.parse((await raw(d.port, `/api/jobs/${job.id}`)).body);
+    expect(detail.stateLabel).toBe("Finished locally");
+    expect(detail.branches).toEqual(["feature/s1", "feature/s2"]);
+    const out: string[] = [];
+    await main(["status", job.id], { cwd: repo, out: (s) => out.push(s), err: () => {}, stdin: async () => "" });
+    expect(out.join("")).toContain("Finished locally");
+    expect(out.join("")).toContain("feature/s2");
+    const page = (await raw(d.port, "/")).body;
+    expect(page).not.toMatch(/https?:\/\//);
   });
 });

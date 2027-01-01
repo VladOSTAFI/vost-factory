@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ROLES } from "../config.js";
 
 export const STATES = [
   "design",
@@ -57,6 +58,31 @@ export const SliceSchema = z.strictObject({
 });
 export type Slice = z.output<typeof SliceSchema>;
 
+export const SettingsSchema = z.strictObject({
+  taskReview: z.enum(["always", "never"]),
+  fastPathMaxLines: z.number().int().positive(),
+  incrementalReview: z.boolean(),
+  models: z.strictObject(Object.fromEntries(ROLES.map((r) => [r, z.string()])) as Record<(typeof ROLES)[number], z.ZodString>),
+});
+
+export const RunSchema = z.strictObject({
+  stage: z.string(),
+  agent: z.string().nullable(),
+  model: z.string().nullable(),
+  attempt: z.number().int(),
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  tokens: z.strictObject({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number() }),
+  costUsd: z.number().nullable(),
+});
+export type Run = z.output<typeof RunSchema>;
+
+/** What a rerun reviewer gets in an incremental round: its previous result and the slices the fix changed. */
+const IncrementalSchema = z.strictObject({
+  previousResult: z.string(),
+  changes: z.array(z.strictObject({ slice: z.number().int(), from: z.string(), to: z.string() })),
+});
+
 export const JobSchema = z.strictObject({
   schemaVersion: z.literal(1),
   id: z.string().regex(/^\d{3,}-[a-z0-9]+(-[a-z0-9]+)*$/),
@@ -87,6 +113,19 @@ export const JobSchema = z.strictObject({
   costBlocked: z.boolean().default(false),
   /** True while the job is blocked because design.md or plan.md changed after approval (/vost:approve re-approves). */
   approvalBlocked: z.boolean().default(false),
+  /** Settings frozen at `vost start`; null for jobs started before 1.3.0 (they follow the config). */
+  settings: SettingsSchema.nullable().default(null),
+  /** True once a job was finished with publish "local" (branches kept, no PRs). */
+  publishedLocally: z.boolean().default(false),
+  runs: z.array(RunSchema).default([]),
+  /** Reviewers of the current final review round with the reasons they were chosen. */
+  reviewers: z
+    .array(z.strictObject({ name: z.enum(["reviewer-code", "reviewer-security", "reviewer-ui"]), reasons: z.array(z.string()), carried: z.boolean().default(false), incremental: IncrementalSchema.nullable().default(null) }))
+    .nullable()
+    .default(null),
+  fast: z.boolean().default(false),
+  fastPathExit: z.strictObject({ reason: z.string(), at: z.string() }).nullable().default(null),
+  reviewedHeads: z.record(z.string(), z.string()).nullable().default(null),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

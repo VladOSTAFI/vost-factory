@@ -6,7 +6,7 @@ import { finishFix } from "../src/commands/fix-done.js";
 import { main } from "../src/cli.js";
 import { startReview } from "../src/commands/review-start.js";
 import { gate } from "../src/gate.js";
-import { baseConfig } from "./factory.js";
+import { baseConfig, writeFixReport } from "./factory.js";
 import { needsRestack, restack } from "../src/restack.js";
 import { initStack } from "../src/stack.js";
 import { worktreePath } from "../src/worktrees.js";
@@ -161,6 +161,7 @@ describe("C1: restack before the job is published", () => {
     const f = fakeGh();
     await updateJob(t.project, t.job.id, (j) => ({ ...j, round: 1, pendingFixes: [1] }));
     t.fix(1, { "fix.txt": "fixed\n" });
+    writeFixReport(t.project, await t.reload(), 1);
     await finishFix(t.project, await t.reload(), 1);
     expect(needsRestack(await t.reload())).toBe(1);
     expect(await restack(t.project, await t.reload(), 1, undefined, opts)).toEqual({ status: "done" });
@@ -211,6 +212,7 @@ describe("gate attempts across restacks", () => {
     writeFileSync(join(t.repo, ".vost", "config.json"), JSON.stringify(baseConfig({ maxRounds: 2, checks: [{ name: "bad", run: "false", timeoutSec: 30 }] })));
     await updateJob(t.project, t.job.id, (j) => ({ ...j, pendingFixes: [1] }));
     t.fix(1, { "fix.txt": "f\n" });
+    writeFixReport(t.project, await t.reload(), 1);
     await finishFix(t.project, await t.reload(), 1);
     await restack(t.project, await t.reload(), 1, undefined, opts);
     expect((await gate(t.project, await t.reload(), 1)).verdict).toBe("fail");
@@ -218,7 +220,7 @@ describe("gate attempts across restacks", () => {
     expect(s1).toMatchObject({ attempt: 1, state: "building", gateLog: 2 });
     const { nextActions } = await import("../src/next.js");
     const { loadConfig } = await import("../src/config.js");
-    const a = nextActions([await t.reload()], (await loadConfig(t.project)).config, [], { project: t.project, pluginRoot: "/p" });
+    const a = nextActions([await t.reload()], (await loadConfig(t.project)).config, [], { project: t.project });
     expect(a[0]).toMatchObject({ kind: "agent", agent: "vost:slice-lead" });
   });
 });
@@ -228,6 +230,7 @@ describe("exit check: a defect planted in slice 1", () => {
     const t = await stack();
     await updateJob(t.project, t.job.id, (j) => ({ ...j, round: 1, pendingFixes: [1] }));
     t.fix(1, { "fix.txt": "fixed\n" });
+    writeFixReport(t.project, await t.reload(), 1);
     await finishFix(t.project, await t.reload(), 1);
     expect(needsRestack(await t.reload())).toBe(1);
     await restack(t.project, await t.reload(), 1, undefined, opts);

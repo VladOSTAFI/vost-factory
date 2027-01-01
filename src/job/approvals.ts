@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { loadConfig } from "../config.js";
 import { blocked, refused } from "../errors.js";
 import { pendingProtectedFile, type ProtectedChange } from "../gate.js";
 import { parsePlan } from "../plan/parse.js";
@@ -12,6 +13,18 @@ import { jobDir, updateJob } from "./store.js";
 import { transition, type Facts } from "./transitions.js";
 
 export type Doc = "design" | "plan";
+
+export const FAST_PATH_OFF = "this plan uses the fast path, but fastPath is false in .vost/config.json";
+
+/** Refuses a fast job or plan while the config keeps the fast path off. */
+export async function requireFastPathAllowed(project: Project, fast: boolean): Promise<void> {
+  if (fast && !(await loadConfig(project)).config.fastPath) throw refused(FAST_PATH_OFF);
+}
+
+const planIsFast = async (project: Project, job: Job): Promise<boolean> => {
+  const parsed = parsePlan(await readFile(docPath(project, job, "plan"), "utf8").catch(() => ""));
+  return !Array.isArray(parsed) && parsed.slices.some((s) => s.fast === true);
+};
 
 export async function sha256File(file: string): Promise<string | null> {
   try {
@@ -80,6 +93,7 @@ async function reapprove(project: Project, found: Job): Promise<Approved> {
   const sha256 = doc === null ? (found.approvals.plan?.sha256 ?? "") : doc === "design" ? facts.designSha : facts.planSha;
   if (doc !== null && !sha256) throw refused(`${doc}.md does not exist, nothing to approve`);
   if (doc === "plan" && !facts.planValid) throw refused("plan.md is invalid; send it back with /vost:revise instead");
+  if (doc === "plan") await requireFastPathAllowed(project, await planIsFast(project, found));
   const at = new Date().toISOString();
   const job = await updateJob(project, found.id, (j) => {
     if (j.state !== found.state) throw refused(`job ${j.id} changed to ${j.state} meanwhile; nothing was approved`);
@@ -106,6 +120,7 @@ export async function approveJob(project: Project, found: Job): Promise<Approved
   const facts = await documentFacts(project, found);
   const sha256 = doc === "design" ? facts.designSha : facts.planSha;
   if (!sha256) throw refused(`${doc}.md does not exist, nothing to approve`);
+  if (doc === "plan") await requireFastPathAllowed(project, await planIsFast(project, found));
   const at = new Date().toISOString();
 
   const job = await updateJob(project, found.id, (j) => {

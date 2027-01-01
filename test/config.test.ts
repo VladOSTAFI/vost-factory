@@ -2,7 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, parseConfig } from "../src/config.js";
+import { baseConfig } from "./factory.js";
 import { VostError } from "../src/errors.js";
 import type { Project } from "../src/paths.js";
 import { tmpDir } from "./helpers.js";
@@ -66,5 +67,36 @@ describe("loadConfig", () => {
   it("fails with a hint when config.json is missing or not JSON", async () => {
     const { p } = project("{nope");
     await expect(loadConfig(p)).rejects.toThrow(/config\.json/);
+  });
+});
+
+describe("1.3.0 fields", () => {
+  it("applies the defaults", () => {
+    expect(parseConfig(baseConfig())).toMatchObject({ publish: "github", taskReview: "always", fastPath: false, fastPathMaxLines: 300, incrementalReview: false, reviewRules: {} });
+    expect(parseConfig(baseConfig()).models).toBeUndefined();
+  });
+
+  it("validates models", () => {
+    expect(() => parseConfig(baseConfig({ models: "gpt" }))).toThrow(/models.*opus, sonnet, haiku, fable, default/s);
+    expect(() => parseConfig(baseConfig({ models: { implementer: "gpt" } }))).toThrow(/models/);
+    expect(parseConfig(baseConfig({ models: { implementer: "opus" } })).models).toEqual({ implementer: "opus" });
+    expect(parseConfig(baseConfig({ models: "default" })).models).toBe("default");
+    expect(parseConfig(baseConfig({ reviewers: { code: "claude-opus-4-1" } })).reviewers.code).toBe("claude-opus-4-1");
+  });
+
+  it("validates review rules", () => {
+    expect(() => parseConfig(baseConfig({ reviewRules: { security: [{ name: "x" }] } }))).toThrow(/paths or pattern/);
+    expect(() => parseConfig(baseConfig({ reviewRules: { ui: [{ name: "x", pattern: "(" }] } }))).toThrow(/pattern/);
+    expect(parseConfig(baseConfig({ reviewRules: { security: [{ name: "x", paths: ["a/**"], pattern: "foo" }] } })).reviewRules.security).toHaveLength(1);
+  });
+
+  it("the gate hash covers only setup, checks and protectedPaths", async () => {
+    const a = project(baseConfig());
+    const b = project(baseConfig({ taskReview: "never", models: "opus" }));
+    const c = project(baseConfig({ checks: [check("other")] }));
+    const [ra, rb, rc] = [await loadConfig(a.p), await loadConfig(b.p), await loadConfig(c.p)];
+    expect(rb.gateSha256).toBe(ra.gateSha256);
+    expect(rb.sha256).not.toBe(ra.sha256);
+    expect(rc.gateSha256).not.toBe(ra.gateSha256);
   });
 });

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0
+
+Goal: lower the cost of a job without losing what the final review catches.
+
+1. Agent reports stay out of the worktree: every agent gets the absolute path of its report, a missing result is retried once and then blocks, and the worktrees are checked clean before and after the final review.
+2. One brief per task, written by the CLI at prepare. Slice instructions moved into the agent definitions, so neither the orchestrator nor the agents read plugin files or the whole `plan.md` at run time.
+3. `publish: "local"`: a job finishes in `done` without GitHub, with its branches listed in stack order. `/vost:feedback` reopens it, and `/vost:init` suggests it when `origin` is not on GitHub. `vost doctor` reports the GitHub-only checks as not needed in this mode, and a job that already has PRs on GitHub is not finished locally.
+4. Cost, tokens, model and time per stage from the transcripts: `vost cost [--json] [<id>]`, a breakdown in `status` and a Cost section in the dashboard.
+5. Planted-defect review evals, an empty baseline, `scripts/review-evals.mjs` (`record`, `compare`, `accept`) and a guard test on changes to the reviewers.
+6. `taskReview: "always" | "never"`.
+7. `models`: one model or one per role, frozen per job, with the models actually used read from the transcripts.
+8. Final reviewers are chosen from the plan's marks plus the diff, with built-in and custom `reviewRules`; the reasons are recorded. Within one review cycle the set never shrinks: a reviewer of the previous round stays, even when the fix removed the lines that selected it.
+9. `fastPath` and `fastPathMaxLines`: a one-task plan can be marked fast and built by the implementer alone. Off by default.
+10. `incrementalReview`: repeat reviews cover only what changed. Off by default.
+
+Settings are frozen for a job at start, except `publish` and `reviewRules`. A gate result is invalidated only by changes to `setup`, `checks` or `protectedPaths`. Every new field is optional, so jobs and configs from 1.2.0 continue unchanged.
+
 ## 1.2.0
 
 - Dashboard redesign, using the Covecta design-system tokens (light and dark): a board of cards with the state in plain words, a progress bar per slice, and what waits for you. A "Needs you" filter shows only jobs that wait for you.

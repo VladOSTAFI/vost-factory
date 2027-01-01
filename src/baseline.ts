@@ -27,7 +27,7 @@ async function readCache(project: Project): Promise<Cached | null> {
  * base commit and config hash. A baseline that is not green blocks the job.
  */
 export async function baseline(project: Project, job: Job): Promise<GateResult> {
-  const { config, sha256 } = await loadConfig(project);
+  const { config, gateSha256 } = await loadConfig(project);
   const commit = await baseCommit(project, config.remote, job.base);
 
   const logPath = join(jobDir(project, job.id), "baseline.log");
@@ -35,14 +35,14 @@ export async function baseline(project: Project, job: Job): Promise<GateResult> 
   // One baseline computation at a time per project: a concurrent caller waits and reuses the cached pass.
   const result = await withLock(join(project.vostDir, "baseline.lock"), async (): Promise<GateResult> => {
     const cached = await readCache(project);
-    if (cached && cached.baseCommit === commit && cached.configSha256 === sha256) return cached.result;
+    if (cached && cached.baseCommit === commit && cached.configSha256 === gateSha256) return cached.result;
     // A unique folder per job, so a leftover of another job is never touched.
     const dir = resolve(project.root, "..", `.worktrees-${project.name}`, `.baseline-${job.id}`);
     await git(project, ["worktree", "prune"]);
     await git(project, ["worktree", "remove", "--force", dir]);
     await mkdir(resolve(dir, ".."), { recursive: true });
     const add = await git(project, ["worktree", "add", "--detach", dir, commit]);
-    const base: Omit<GateResult, "verdict" | "checks"> = { commit, parent: commit, configSha256: sha256, protectedChanges: [] };
+    const base: Omit<GateResult, "verdict" | "checks"> = { commit, parent: commit, configSha256: gateSha256, protectedChanges: [] };
     let r: GateResult;
     if (add.code !== 0) {
       r = { ...base, verdict: "blocked", checks: [] };
@@ -61,7 +61,7 @@ export async function baseline(project: Project, job: Job): Promise<GateResult> 
     }
     // Only a pass is cached: a red baseline is recomputed on retry.
     if (r.verdict === "pass") {
-      await writeFileAtomic(cacheFile(project), `${JSON.stringify({ baseCommit: commit, configSha256: sha256, result: r }, null, 2)}\n`);
+      await writeFileAtomic(cacheFile(project), `${JSON.stringify({ baseCommit: commit, configSha256: gateSha256, result: r }, null, 2)}\n`);
     }
     return r;
   }, { timeoutMs: 3_600_000 });

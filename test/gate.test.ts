@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
+import { loadConfig } from "../src/config.js";
 import { baseline } from "../src/baseline.js";
 import { gate, gateValid } from "../src/gate.js";
 import { createJob } from "../src/job/store.js";
@@ -81,6 +82,19 @@ describe("gate", () => {
     const { project, dir, reload } = await prepared();
     writeFileSync(join(dir, "wip.txt"), "wip\n");
     await expect(gate(project, await reload(), 1)).rejects.toThrow(/uncommitted changes/);
+  });
+
+  it("a PASS stays valid when only a non-gate setting changes, and not when checks change", async () => {
+    const { project, repo, reload } = await prepared();
+    await gate(project, await reload(), 1);
+    const s = (await reload()).slices[0]!;
+    const hashes = async () => (({ gateSha256, sha256 }) => [gateSha256, sha256] as const)(await loadConfig(project));
+    writeFileSync(join(repo, ".vost", "config.json"), JSON.stringify(baseConfig({ taskReview: "never" })));
+    const [g1, l1] = await hashes();
+    expect(gateValid(s, g1, l1)).toBe(true);
+    writeFileSync(join(repo, ".vost", "config.json"), JSON.stringify(baseConfig({ checks: [{ name: "x", run: "true", timeoutSec: 30 }] })));
+    const [g2, l2] = await hashes();
+    expect(gateValid(s, g2, l2)).toBe(false);
   });
 
   it("a new commit, a new parent or a new config makes the result invalid", async () => {

@@ -31,9 +31,11 @@ export const DELETED = "deleted";
 export const pendingProtectedFile = (project: Project, jobId: string) => join(jobDir(project, jobId), "pending-protected.json");
 
 /** True while the slice's gate result is a PASS for exactly its current commit, parent and config. */
-export function gateValid(slice: Slice, configSha256: string): boolean {
+export function gateValid(slice: Slice, gateSha256: string, legacySha256?: string): boolean {
   const g = slice.gate;
-  return g !== null && g.verdict === "pass" && g.commit === slice.headCommit && g.parent === slice.parentCommit && g.configSha256 === configSha256;
+  // a PASS recorded by 1.2.0 carries the hash of the whole config file, so that counts too
+  const sameConfig = g !== null && (g.configSha256 === gateSha256 || (legacySha256 !== undefined && g.configSha256 === legacySha256));
+  return g !== null && g.verdict === "pass" && g.commit === slice.headCommit && g.parent === slice.parentCommit && sameConfig;
 }
 
 async function protectedChanges(worktree: string, parent: string, commit: string, patterns: string[], allowed: Job["allowedProtected"]) {
@@ -62,7 +64,7 @@ export async function gate(project: Project, job: Job, n: number): Promise<GateR
   const slice = fresh.slices.find((s) => s.n === n);
   if (!slice) throw refused(`job ${fresh.id} has no slice ${n}`);
   if (slice.parentCommit === null) throw refused(`slice ${n} has not been prepared; run vost prepare first`);
-  const { config, sha256 } = await loadConfig(project);
+  const { config, gateSha256 } = await loadConfig(project);
   const dir = await ensureWorktree(project, fresh, n);
 
   const dirty = await gitOut(dir, ["status", "--porcelain"]);
@@ -74,10 +76,10 @@ export async function gate(project: Project, job: Job, n: number): Promise<GateR
   const sliceDir = join(jobDir(project, fresh.id), "slices", String(n));
   const k = (await readdir(sliceDir).catch(() => [] as string[])).filter((f) => /^gate-\d+\.json$/.test(f)).length + 1;
   const logPath = join(sliceDir, `gate-${k}.log`);
-  const base = { commit, parent: slice.parentCommit, configSha256: sha256 };
+  const base = { commit, parent: slice.parentCommit, configSha256: gateSha256 };
   const finish = async (r: GateResult, reason: string | null, question = ""): Promise<GateResult> => {
     await writeFile(join(sliceDir, `gate-${k}.json`), `${JSON.stringify(r, null, 2)}\n`);
-    const recorded = r.verdict === "blocked" ? null : { verdict: r.verdict, commit, parent: base.parent, configSha256: sha256 };
+    const recorded = r.verdict === "blocked" ? null : { verdict: r.verdict, commit, parent: base.parent, configSha256: gateSha256 };
     // a blocked gate stays at the gate: after /vost:approve or /vost:answer the gate runs again (no new slice-lead run)
     const afterState = r.verdict === "pass" ? ("passed" as const) : r.verdict === "fail" ? ("building" as const) : ("gating" as const);
     await updateJob(project, fresh.id, (j) => ({

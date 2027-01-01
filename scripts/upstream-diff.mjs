@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Shows what changed upstream in superpowers' skills between the commit pinned in UPSTREAM.json
-// and <commit> (a commit, tag or branch). It only prints a diff: it never applies anything.
+// and <commit> (a commit, tag or branch): the ported skills, and the upstream skills whose text was
+// condensed into agent definitions ("agents" in UPSTREAM.json). It only prints a diff: it never applies anything.
 //
 // Usage: node scripts/upstream-diff.mjs <commit> [--repo <path or url>]
 import { execFileSync } from "node:child_process";
@@ -27,7 +28,7 @@ try {
   git(tmp, "fetch", "-q", "--no-tags", from, upstream.commit);
   git(tmp, "fetch", "-q", "--no-tags", from, target);
   const to = git(tmp, "rev-parse", "FETCH_HEAD").trim();
-  const paths = Object.keys(upstream.skills).map((s) => `skills/${s}`);
+  const paths = [...Object.keys(upstream.skills), ...Object.keys(upstream.agents ?? {})].map((s) => `skills/${s}`);
   const diff = git(tmp, "diff", "--no-color", upstream.commit, to, "--", ...paths);
   process.stdout.write(diff === "" ? `No upstream changes in the ported skills since ${upstream.commit.slice(0, 7)}.\n` : diff);
 } catch (e) {

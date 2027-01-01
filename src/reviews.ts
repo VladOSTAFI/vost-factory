@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Config } from "./config.js";
 import { blockJob } from "./job/blocking.js";
 import type { Job } from "./job/schema.js";
 import { jobDir } from "./job/store.js";
@@ -34,16 +33,15 @@ export const reviewsDir = (project: Project, job: Job, round: number) =>
 /** Slices still open: not merged on GitHub. */
 export const openSlices = (job: Job) => [...job.slices].filter((s) => s.state !== "merged").sort((a, b) => a.n - b.n);
 
-/** The code reviewer always; security and ui when any slice marks that surface. */
+/** The reviewers recorded by `review-start`; for a job from 1.2.0 already in review: the code reviewer, plus security and ui when any slice marks that surface. */
 export function selectReviewers(job: Job): ReviewerName[] {
+  if (job.reviewers !== null) return job.reviewers.map((r) => r.name);
   const surfaces = new Set(job.slices.flatMap((s) => s.surfaces));
   const names: ReviewerName[] = ["reviewer-code"];
   if (surfaces.has("security")) names.push("reviewer-security");
   if (surfaces.has("ui")) names.push("reviewer-ui");
   return names;
 }
-
-export const reviewerModel = (config: Config, name: ReviewerName): string => config.reviewers[name.slice("reviewer-".length) as keyof Config["reviewers"]];
 
 /** Reviewers of the current round that already left a result file. */
 export async function reviewsDone(project: Project, job: Job): Promise<string[]> {
@@ -91,7 +89,9 @@ export async function collectReviews(project: Project, job: Job): Promise<Review
   const missing = names.filter((n) => !existsSync(join(dir, `${n}.json`)));
   if (missing.length > 0) return { status: "waiting", missing };
 
+  const carried = new Set((job.reviewers ?? []).filter((r) => r.carried).map((r) => r.name));
   const reviews: Review[] = [];
+  const fresh = new Set<Review>();
   for (const name of names) {
     const result = await readReview(join(dir, `${name}.json`), job);
     if ("problem" in result) {
@@ -112,10 +112,12 @@ export async function collectReviews(project: Project, job: Job): Promise<Review
       return { status: "ask-again", reviewer: name, problem: result.problem };
     }
     reviews.push(result.review);
+    if (!carried.has(name)) fresh.add(result.review);
   }
   const all = reviews.flatMap((r) => r.findings);
   const blocking = all.filter((f) => f.severity !== "minor");
-  const minor = all.filter((f) => f.severity === "minor");
+  // a carried result was logged in the round it came from
+  const minor = reviews.filter((r) => fresh.has(r)).flatMap((r) => r.findings).filter((f) => f.severity === "minor");
   return blocking.length > 0 ? { status: "changes", blocking, minor } : { status: "pass", minor };
 }
 

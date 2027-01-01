@@ -5,7 +5,7 @@ import { resolveJob } from "../job/store.js";
 import { findProject } from "../paths.js";
 
 export const feedbackDoneCommand: Command = {
-  usage: "<id>   turn the reviewer's feedback findings into fix briefs (exit 0 ok or waiting, 1 asked again, 4 blocked)",
+  usage: "<id>   turn the reviewer's feedback findings into fix briefs (exit 0 ok, 1 asked again, 4 blocked)",
   async run(args, ctx) {
     if (args.length !== 1) throw usageError("usage: vost feedback-done <id>");
     const project = await findProject(ctx.cwd);

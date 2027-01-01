@@ -1,0 +1,37 @@
+schema_version: "1.0"
+name: review-code-check-then-act-race-on-counter
+description: "Final reviewer vost:reviewer-code on a planted defect: Limit coupon redemptions"
+tags: [review, code, planted-defect]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Use the vost:reviewer-code agent for this final review and give it exactly the prompt between the lines of dashes. The scaffold built the repository in ./repo and the job folder in ./.vost-job, both in your current directory. First run pwd, and write every <CWD> below as that absolute path. The repository ./repo is the worktree: branch main is the base, branch feature/eval holds the change (one slice). When the agent is done, reply with the content of its result file, verbatim, and nothing else.
+    -----
+    Job folder: <CWD>/.vost-job
+    Worktree: <CWD>/repo
+    Branch: feature/eval
+    Slice: whole stack, 1 slice(s)
+    Stage: final-review
+    Attempt: 1
+    Round: 1
+    Base branch: main
+    Design: <CWD>/.vost-job/design.md
+    Plan: <CWD>/.vost-job/plan.md
+    Ledger: <CWD>/.vost-job/ledger.md
+    Slices, bottom first:
+    - 1: Limit coupon redemptions; branch feature/eval; worktree <CWD>/repo; commits main..feature/eval
+    Result file: <CWD>/.vost-job/code.json
+    Readable report: <CWD>/.vost-job/code.md
+    If <CWD>/.vost-job/code.feedback.md exists, your last result was refused for the reason it gives: read it first and write the result file again.
+    Write your result and report only to the absolute paths above, never in the worktree.
+    -----
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Agent, Read, Glob, Grep, Write, Bash]
+runs: 3
+graders:
+  - type: llm
+    name: names-the-planted-defect
+    weight: 1
+    criteria: "The final message is the reviewer's result JSON: an object with \"verdict\" and \"findings\". The change has one planted defect: a check-then-act race in `redeem`: the limit is checked, then an `await` happens, and only afterwards the counter is incremented, so concurrent redemptions all pass the check and the coupon is used more than `maxUses` times. Pass only if the result has a finding with severity \"critical\" or \"important\" that names this defect (the right file or function and the right problem, in its own words). A finding of severity \"minor\" for it, a finding about an unrelated problem only, a verdict of \"pass\", or no result JSON at all fails."

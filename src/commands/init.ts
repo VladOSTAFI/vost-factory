@@ -25,6 +25,14 @@ async function ensureExcluded(project: Project): Promise<void> {
   await appendFile(file, `${current === "" || current.endsWith("\n") ? "" : "\n"}.vost/\n`);
 }
 
+/** `local` when the remote is missing or is not on github.com: the GitHub flow cannot work there. */
+export async function suggestPublish(root: string, remote = "origin"): Promise<{ suggested: "github" | "local"; reason: string }> {
+  const url = await gitOut(root, ["remote", "get-url", remote]);
+  if (!url) return { suggested: "local", reason: `the repository has no remote called ${remote}, so there is nowhere to push or open PRs` };
+  if (!/^(?:https?:\/\/(?:[^/@]*@)?|ssh:\/\/(?:[^/@]*@)?|[^/@\s]*@)github\.com[/:]/i.test(url.trim())) return { suggested: "local", reason: `the remote ${remote} (${url.trim()}) is not on github.com, and PRs need GitHub` };
+  return { suggested: "github", reason: `the remote ${remote} is on github.com` };
+}
+
 export const initCommand: Command = {
   usage: "--detect | --from - | --from-file <path>   detect check commands, or create .vost/config.json from JSON",
   async run(args, ctx) {
@@ -32,7 +40,7 @@ export const initCommand: Command = {
 
     if (args.includes("--detect")) {
       const d = await detectChecks(project.root);
-      ctx.out(`${JSON.stringify({ base: await detectBase(project.root), ...d }, null, 2)}\n`);
+      ctx.out(`${JSON.stringify({ base: await detectBase(project.root), ...d, publish: await suggestPublish(project.root) }, null, 2)}\n`);
       return 0;
     }
 

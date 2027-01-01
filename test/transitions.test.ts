@@ -129,3 +129,22 @@ describe("transition", () => {
     expect(j.state).toBe("design");
   });
 });
+
+describe("local publish edges", () => {
+  it("publishing > done accepts localPublished and records it; other edges to done do not", () => {
+    const r = transition(job("publishing"), "done", { localPublished: true });
+    expect(r.state).toBe("done");
+    expect(r.publishedLocally).toBe(true);
+    expect(() => transition(job("publishing"), "done", {})).toThrow(Refused);
+    for (const from of ["building", "reviewing", "pr_review"] as const) expect(() => transition(job(from), "done", { localPublished: true }), from).toThrow(Refused);
+    expect(() => transition(job("blocked", { resumeState: "publishing" }), "done", { localPublished: true })).toThrow(Refused);
+  });
+
+  it("done > building needs localFeedback and publishedLocally, and clears the flag", () => {
+    const r = transition(job("done", { publishedLocally: true }), "building", { localFeedback: true });
+    expect(r).toMatchObject({ state: "building", publishedLocally: false });
+    expect(() => transition(job("done", { publishedLocally: true }), "building", {})).toThrow(Refused);
+    expect(() => transition(job("done"), "building", { localFeedback: true })).toThrow(Refused);
+    expect(() => transition(job("done", { publishedLocally: true }), "cancelled", {})).toThrow(Refused);
+  });
+});

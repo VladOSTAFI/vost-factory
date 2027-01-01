@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { leftoverWorktrees, refreshJob, refreshJobs } from "../src/refresh.js";
@@ -77,5 +77,31 @@ describe("refresh", () => {
     const gh = fakeGh();
     await refreshJob(t.project, await t.reload(), opts);
     expect(gh.calls()).toEqual([]);
+  });
+});
+
+describe("refresh of a local-mode job", () => {
+  it("never calls gh and never warns, however often it runs", async () => {
+    const t = await makeProject();
+    const gh = fakeGh();
+    const warnings: string[] = [];
+    const job = await t.reload();
+    expect(job.slices.every((s) => s.pr === null)).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      const r = await refreshJob(t.project, job, { ...opts, rebaseOntoBase: true });
+      expect(r.warnings).toEqual([]);
+      await refreshJobs(t.project, [job], (w) => warnings.push(w), opts, () => true);
+    }
+    expect(gh.calls()).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("leftoverWorktrees is empty for a job finished locally", async () => {
+    const t = await makeProject();
+    const dir = worktreePath(t.project, t.job.slices[0]!);
+    mkdirSync(dir, { recursive: true });
+    const done = { ...(await t.reload()), state: "done" as const };
+    expect(leftoverWorktrees(t.project, done)).toEqual([dir]);
+    expect(leftoverWorktrees(t.project, { ...done, publishedLocally: true })).toEqual([]);
   });
 });

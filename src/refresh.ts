@@ -106,9 +106,9 @@ export async function refreshJob(project: Project, job: Job, opts: RefreshOpts =
   return result;
 }
 
-/** Worktrees of a finished job that still exist (they had uncommitted changes, so completion kept them). */
+/** Worktrees of a finished job that still exist (they had uncommitted changes, so completion kept them). A job finished locally keeps its worktrees on purpose. */
 export function leftoverWorktrees(project: Project, job: Job): string[] {
-  if (job.state !== "done") return [];
+  if (job.state !== "done" || job.publishedLocally) return [];
   return job.slices.map((s) => worktreePath(project, s)).filter((d) => existsSync(d));
 }
 

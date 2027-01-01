@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import { baseline } from "./baseline.js";
+import { resolveSettings } from "./settings.js";
 import { loadConfig } from "./config.js";
 import { blocked, refused } from "./errors.js";
-import { documentFacts, requireApproved } from "./job/approvals.js";
+import { documentFacts, FAST_PATH_OFF, requireApproved } from "./job/approvals.js";
 import type { Job } from "./job/schema.js";
 import { listJobs, resolveJob, updateJob } from "./job/store.js";
 import { transition } from "./job/transitions.js";
@@ -18,6 +19,7 @@ const HOLDS_SLOT = ["building", "reviewing", "publishing"];
 export async function startJob(project: Project, found: Job): Promise<Job> {
   if (found.state !== "queued") throw refused(`job ${found.id} is in state ${found.state}, not queued`);
   const { config } = await loadConfig(project);
+  if (found.fast && !config.fastPath) throw refused(FAST_PATH_OFF);
   const slots = async () => (await listJobs(project)).filter((j) => j.id !== found.id && HOLDS_SLOT.includes(j.state)).length;
   if ((await slots()) >= config.concurrency) throw refused(`no queue slot is free (concurrency ${config.concurrency})`);
 
@@ -31,7 +33,7 @@ export async function startJob(project: Project, found: Job): Promise<Job> {
     const slotFree = (await slots()) < config.concurrency;
     return updateJob(project, found.id, (j) => {
       if (j.state !== "queued") throw refused(`job ${j.id} changed to ${j.state} meanwhile`);
-      return transition(j, "building", { ...facts, baselineGreen: true, slotFree });
+      return { ...transition(j, "building", { ...facts, baselineGreen: true, slotFree }), settings: resolveSettings(config) };
     });
   });
 }

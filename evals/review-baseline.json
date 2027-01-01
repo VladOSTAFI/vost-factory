@@ -1,0 +1,55 @@
+{
+  "_comment": "Fill with: claude plugin eval --case 'review-*' --runs 3 --scaffold --allow-tools Write Bash --ablation none --json r.json, then node scripts/review-evals.mjs record r.json",
+  "cases": {
+    "review-code-catch-that-reports-success": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-code-check-then-act-race-on-counter": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-code-clean-pure-helper-with-tests": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-code-design-requirement-left-out": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-code-iframe-load-handler-attached-late": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-security-admin-route-without-permission-check": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-security-clean-guarded-download": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-security-open-redirect-after-login": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-security-path-traversal-in-file-serving": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    },
+    "review-security-sql-built-from-input": {
+      "runs": null,
+      "detected": null,
+      "rate": null
+    }
+  }
+}

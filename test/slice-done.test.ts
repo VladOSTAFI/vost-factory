@@ -11,6 +11,7 @@ import { git } from "./helpers.js";
 import { VALID_PLAN } from "./fixtures.js";
 import { nextActions } from "../src/next.js";
 import { parseConfig } from "../src/config.js";
+import { resolveSettings } from "../src/settings.js";
 import { startJob } from "../src/start.js";
 import { updateJob } from "../src/job/store.js";
 
@@ -30,8 +31,12 @@ async function ready(later: Record<string, unknown> | null = null) {
     git(dir, "commit", "-q", "-m", msg);
   };
   const writeResult = (r: object = { status: "ready", tasks: [1] }) => writeFileSync(join(sliceDir, "result.json"), JSON.stringify(r));
-  const report = () => writeFileSync(join(sliceDir, "task-1-report.md"), "done\n");
-  return { ...p, dir, sliceDir, commit, writeResult, report };
+  const reportOnly = () => writeFileSync(join(sliceDir, "task-1-report.md"), "done\n");
+  const report = () => {
+    reportOnly();
+    writeFileSync(join(sliceDir, "task-1-review.md"), "ok\n");
+  };
+  return { ...p, dir, sliceDir, commit, writeResult, report, reportOnly };
 }
 
 describe("finishSlice", () => {
@@ -71,6 +76,26 @@ describe("finishSlice", () => {
     await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/task\(s\) 1/);
     t.report();
     await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/no new commits/);
+  });
+
+  it("with taskReview always, a missing review is refused, then blocks", async () => {
+    const t = await ready();
+    t.commit();
+    t.reportOnly();
+    t.writeResult();
+    await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/no review for task\(s\) 1/);
+    expect((await t.reload()).slices[0]!.state).toBe("building");
+    await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/blocked/);
+    expect((await t.reload()).state).toBe("blocked");
+  });
+
+  it("with taskReview never, no review files are needed", async () => {
+    const t = await ready();
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, settings: { ...resolveSettings(parseConfig(baseConfig())), taskReview: "never" as const } }));
+    t.commit();
+    t.reportOnly();
+    t.writeResult();
+    expect((await finishSlice(t.project, await t.reload(), 1)).state).toBe("gating");
   });
 
   it("status blocked puts the question in blocked.md", async () => {
@@ -125,7 +150,7 @@ describe("finishSlice", () => {
     expect(await main(["answer", t.job.id], ctx)).toBe(0);
     const j = await t.reload();
     expect(j.state).toBe("building");
-    expect(nextActions([{ ...j, state: "building" }], parseConfig(baseConfig({ maxRounds: 1 })), [], { project: t.project, pluginRoot: "/p" })[0]).toMatchObject({ kind: "agent" });
+    expect(nextActions([{ ...j, state: "building" }], parseConfig(baseConfig({ maxRounds: 1 })), [], { project: t.project })[0]).toMatchObject({ kind: "agent" });
     await round();
     await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/all 1 rounds/);
     expect((await t.reload()).state).toBe("blocked");
@@ -158,6 +183,14 @@ describe("start (queued to building)", () => {
     expect((await startJob(p.project, await p.reload())).state).toBe("building");
   });
 
+  it("freezes the resolved settings on the job", async () => {
+    const config = baseConfig({ taskReview: "never", models: { fixer: "haiku" } });
+    const p = await approved(config);
+    const started = await startJob(p.project, await p.reload());
+    expect(started.settings).toEqual(resolveSettings(parseConfig(config)));
+    expect((await p.reload()).settings?.models.fixer).toBe("haiku");
+  });
+
   it("a red baseline blocks the job", async () => {
     const p = await approved(baseConfig({ checks: [{ name: "t", run: "false", timeoutSec: 30 }] }));
     await expect(startJob(p.project, await p.reload())).rejects.toThrow(/baseline/);
@@ -169,5 +202,36 @@ describe("start (queued to building)", () => {
     writeFileSync(join(p.project.jobsDir, p.job.id, "design.md"), "# changed\n");
     await expect(startJob(p.project, await p.reload())).rejects.toThrow(/approval/);
     expect(await documentFacts(p.project, await p.reload())).toBeTruthy();
+  });
+});
+
+describe("the fast path", () => {
+  it("slice-done needs no review, and writes a ledger line; a blocked result blocks the job", async () => {
+    const t = await ready();
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, fast: true }));
+    t.commit();
+    t.reportOnly();
+    t.writeResult();
+    const s = await finishSlice(t.project, await t.reload(), 1);
+    expect(s.state).toBe("gating");
+    const ledger = readFileSync(join(t.project.jobsDir, t.job.id, "ledger.md"), "utf8");
+    expect(ledger).toContain(`- Task 1 done (fast path): ${s.headCommit}`);
+    const b = await ready();
+    await updateJob(b.project, b.job.id, (j) => ({ ...j, fast: true }));
+    b.writeResult({ status: "blocked", tasks: [], question: "Which one?" });
+    await finishSlice(b.project, await b.reload(), 1);
+    expect((await b.reload()).state).toBe("blocked");
+  });
+
+  it("the brief says Task review: never, and start refuses a fast job with fastPath off", async () => {
+    const t = await ready();
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, fast: true }));
+    const { writeBriefs } = await import("../src/briefs.js");
+    const { loadConfig } = await import("../src/config.js");
+    const { config } = await loadConfig(t.project);
+    const [path] = await writeBriefs(t.project, await t.reload(), 1, config);
+    expect(readFileSync(path!, "utf8")).toContain("Task review: never");
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, state: "queued" }));
+    await expect(startJob(t.project, await t.reload())).rejects.toThrow(/this plan uses the fast path, but fastPath is false in \.vost\/config\.json/);
   });
 });

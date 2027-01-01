@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -64,5 +64,41 @@ describe("agents", () => {
       }
     }
     expect(get("implementer").text).toMatch(/Never put the job ID .* in a commit message/);
+  });
+
+  it("no agent definition reads plugin files or names a vost skill", () => {
+    for (const a of agents) {
+      expect(a.text, a.file).not.toContain("CLAUDE_PLUGIN_ROOT");
+      expect(a.text, a.file).not.toContain("skills/");
+      expect(a.text, a.file).not.toMatch(/vost:(?!implementer|task-reviewer|slice-lead|reviewer-)/);
+    }
+    for (const name of ["slice-lead", "implementer", "task-reviewer"]) expect(get(name).text, name).not.toContain("plan.md");
+    expect(existsSync(join(import.meta.dirname, "..", "skills", "subagent-driven-development"))).toBe(false);
+  });
+
+  it("build agents write results and reports only to the absolute paths they were given", () => {
+    for (const name of ["slice-lead", "implementer", "task-reviewer", "reviewer-code", "reviewer-security", "reviewer-ui"]) {
+      expect(get(name).text, name).toMatch(/only to the absolute paths? .*never in the worktree/);
+    }
+  });
+
+  it("slice-lead: dispatches with stage lines and the brief's model, builds the package with git, caps fix rounds and resumes from the ledger", () => {
+    const t = get("slice-lead").text;
+    for (const s of ["Stage: implementation", "Stage: task-review", "Attempt:", "vost:implementer", "vost:task-reviewer", "task-<k>-package.diff", "git -C <worktree> log --oneline", "diff --stat", "diff -U10", "Maximum fix rounds per task review", "Ruling: <what> — <why> — <cost if wrong>", "Task review: never", "default"]) {
+      expect(t, s).toContain(s);
+    }
+    expect(t).toMatch(/resum/i);
+    expect(t).toMatch(/Read your brief at/);
+  });
+
+  it("security and ui reviewers no longer say they run only when a slice marks a surface", () => {
+    for (const name of ["reviewer-security", "reviewer-ui"]) expect(get(name).text, name).not.toMatch(/when a slice marks/);
+  });
+
+  it("the implementer carries TDD inline and the task reviewer writes only its review file", () => {
+    expect(get("implementer").text).toMatch(/fail/i);
+    expect(get("implementer").text).not.toMatch(/test-driven-development/);
+    expect(get("task-reviewer").text).toContain("task-<k>-review.md");
+    expect(get("task-reviewer").text).toMatch(/ADDRESSED/);
   });
 });

@@ -10,6 +10,7 @@ import { blockJob } from "../job/blocking.js";
 import type { Job } from "../job/schema.js";
 import { jobDir, resolveJob, updateJob } from "../job/store.js";
 import { findProject, type Project } from "../paths.js";
+import { fixReportPath } from "../next.js";
 import { ensureWorktree } from "../worktrees.js";
 import { parseSliceArg } from "./gate.js";
 
@@ -37,7 +38,9 @@ export async function finishFix(project: Project, found: Job, n: number): Promis
       return "there are no new commits on top of the slice's last commit; fix the findings with new commits";
     }
     const messages = (await gitOut(dir, ["log", "--format=%B%x00", `${slice.headCommit}..${head}`])) ?? "";
-    return messages.includes(job.id) ? `a commit message contains the job ID ${job.id}; reword it (the job ID never appears in commits)` : null;
+    if (messages.includes(job.id)) return `a commit message contains the job ID ${job.id}; reword it (the job ID never appears in commits)`;
+    const report = fixReportPath(project, job, slice);
+    return existsSync(report) ? null : `there is no report file at ${report}; write it there (never in the worktree)`;
   };
   const why = await problem();
   if (why !== null) {

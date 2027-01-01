@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { appendFile, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Command } from "../cli.js";
@@ -12,6 +12,7 @@ import { docPath, requireApproved } from "../job/approvals.js";
 import type { Job, Slice } from "../job/schema.js";
 import { jobDir, resolveJob, updateJob } from "../job/store.js";
 import { findProject, type Project } from "../paths.js";
+import { jobSettings } from "../settings.js";
 import { parsePlan } from "../plan/parse.js";
 import { ensureWorktree } from "../worktrees.js";
 import { parseSliceArg } from "./gate.js";
@@ -104,6 +105,10 @@ export async function finishSlice(project: Project, found: Job, n: number): Prom
   const missing = planned.filter((k) => !existsSync(join(sliceDir, `task-${k}-report.md`)) || !result.tasks.includes(k));
   if (planned.length === 0) return fail(project, job, n, sliceDir, "plan.md no longer lists this slice's tasks");
   if (missing.length > 0) return fail(project, job, n, sliceDir, `no report or no result entry for task(s) ${missing.join(", ")}`);
+  if (jobSettings(job, config).taskReview === "always") {
+    const unreviewed = planned.filter((k) => !existsSync(join(sliceDir, `task-${k}-review.md`)));
+    if (unreviewed.length > 0) return fail(project, job, n, sliceDir, `no review for task(s) ${unreviewed.join(", ")}; dispatch vost:task-reviewer for each task and keep its review in task-<k>-review.md`);
+  }
   const dirty = await gitOut(dir, ["status", "--porcelain"]);
   if (dirty) return fail(project, job, n, sliceDir, `the worktree has uncommitted changes:\n${dirty}`);
   if (slice.gate?.verdict === "fail" && head === slice.gate.commit) {
@@ -121,6 +126,7 @@ export async function finishSlice(project: Project, found: Job, n: number): Prom
     ...j,
     slices: j.slices.map((s) => (s.n === n ? { ...s, state: "gating" as const, headCommit: head } : s)),
   }));
+  if (job.fast) await appendFile(join(jobDir(project, job.id), "ledger.md"), `\n- Task ${planned[0]} done (fast path): ${head}\n`);
   await rm(join(sliceDir, "finish-failures"), { force: true });
   await rm(join(sliceDir, "finish-feedback.md"), { force: true });
   await rm(join(sliceDir, "result.json"), { force: true });

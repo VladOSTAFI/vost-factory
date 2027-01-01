@@ -15,7 +15,7 @@ import { needsRestack, restack } from "../src/restack.js";
 import { reviewsDir } from "../src/reviews.js";
 import { initStack, syncStack } from "../src/stack.js";
 import { worktreePath } from "../src/worktrees.js";
-import { baseConfig, cleanupAfterEach } from "./factory.js";
+import { baseConfig, cleanupAfterEach, writeFixReport } from "./factory.js";
 import { FAKE_GH } from "./fakegh.js";
 import { git } from "./helpers.js";
 import { openPrs } from "./prs.js";
@@ -37,7 +37,7 @@ async function stacked(slices = 3) {
   return { ...t, dirs, squash };
 }
 
-const env = (t: { project: NextEnv["project"] }): NextEnv => ({ project: t.project, pluginRoot: "/plugin" });
+const env = (t: { project: NextEnv["project"] }): NextEnv => ({ project: t.project });
 
 describe("syncStack", () => {
   it("diverged is returned when sync exits 0 without changes and the chains differ", async () => {
@@ -161,7 +161,6 @@ describe("feedback", () => {
     const t = await stacked(2);
     await startFeedback(t.project, await t.reload(), "x", null, opts);
     const file = join(jobDir(t.project, t.job.id), "feedback-1.json");
-    expect((await finishFeedback(t.project, await t.reload())).status).toBe("waiting");
     writeFileSync(file, "not json");
     expect((await finishFeedback(t.project, await t.reload())).status).toBe("ask-again");
     expect(existsSync(join(jobDir(t.project, t.job.id), "feedback-1.feedback.md"))).toBe(true);
@@ -198,6 +197,7 @@ describe("feedback", () => {
     writeFileSync(join(t.dirs[1]!, "f2.txt"), "tidied\n");
     git(t.dirs[1]!, "add", "-A");
     git(t.dirs[1]!, "commit", "-q", "-m", "tidy");
+    writeFixReport(t.project, await t.reload(), 2);
     await finishFix(t.project, await t.reload(), 2);
     expect((await t.reload()).pendingFixes).toEqual([]);
     expect(needsRestack(await t.reload())).toBe(2);

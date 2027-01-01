@@ -118,7 +118,14 @@ Confirm the detected checks. Then:
     { "name": "test", "run": "npm test -- --run", "timeoutSec": 900 }
   ],
   "protectedPaths": [".github/workflows/**"],
-  "reviewers": { "code": "opus", "security": "opus", "ui": "sonnet" }
+  "reviewers": { "code": "opus", "security": "opus", "ui": "sonnet" },
+  "publish": "github",
+  "taskReview": "always",
+  "models": { "implementer": "sonnet", "reviewerCode": "opus" },
+  "reviewRules": { "security": [{ "name": "billing", "paths": ["src/billing/**"] }] },
+  "fastPath": false,
+  "fastPathMaxLines": 300,
+  "incrementalReview": false
 }
 ```
 
@@ -128,6 +135,45 @@ Confirm the detected checks. Then:
 - `protectedPaths`: a slice that changes a matching file is blocked until you approve that exact content (`/vost:approve`) or reject it (`/vost:answer`).
 - `maxRounds` limits fix loops, per slice and for the final review. `maxCostUsdPerJob` is checked between steps, so a job can slightly exceed it.
 - `concurrency` is the number of jobs that may build at the same time; tasks inside a job run one after another.
+- `publish`: `"github"` (default) pushes and opens draft PRs; `"local"` finishes the job in `done` without pushing. See [Local mode](#local-mode).
+- `taskReview`: `"always"` (default) has a reviewer check every task; `"never"` skips task review and leaves the checks and the final review of the stack.
+- `models`: the model of each agent. Either one value for all roles (`"sonnet"`) or an object with any of the roles `sliceLead`, `implementer`, `taskReviewer`, `fixer`, `reviewerCode`, `reviewerSecurity`, `reviewerUi`. Values are `opus`, `sonnet`, `haiku`, `fable` or `default`. A role without a value uses the string form, then (for the reviewers) `reviewers`, then the model of the agent definition; `default` leaves the choice to the definition.
+- `reviewRules`: extra rules, `{ "security": [...], "ui": [...] }`, that add to the built-in ones. Each rule has a `name` and `paths` (globs) and/or a `pattern` (a regular expression run on each added line). See [Choosing reviewers](#choosing-reviewers).
+- `fastPath` (default `false`) and `fastPathMaxLines` (default `300`): allow a plan of one slice with one task to be marked `fast`. A fast job is built by the implementer alone, without a slice-lead or task review; both approvals, the gate and the final review stay. If the diff matches a security rule or is longer than `fastPathMaxLines` added plus removed lines, the final review runs with every reviewer and the reason is recorded.
+- `incrementalReview` (default `false`): from the second review round of a cycle, reviewers that passed and whose rules do not match the fix diff keep their result; the others review the fix diff and their earlier findings first. The first round is always full.
+
+Settings are frozen for a job when it starts, so editing the config does not change a running job. The exceptions are `publish` and `reviewRules`, which are read when they are needed. A gate result stays valid when you edit the config; only a change to `setup`, `checks` or `protectedPaths` invalidates it.
+
+### Choosing reviewers
+
+The code reviewer always runs. The security and UI reviewers run when the plan marks the surface or when the diff of the stack matches a rule, built-in or yours (auth, sessions, SQL and redirects for security; components, templates and stylesheets for UI). The reason for each reviewer is recorded in the job.
+
+### Local mode
+
+With `"publish": "local"` the job goes through the same gates and reviews, then finishes in `done` without a push or a PR. The branches stay in place, listed in stack order in the job's final note ("Finished locally" in status and the dashboard). `/vost:feedback` reopens a job finished this way, recreating worktrees if needed. `/vost:init` suggests `"local"` when `origin` is not on GitHub. The factory never switches to it by itself: with `"github"`, missing access blocks the job. If you change the setting while a job is blocked at publishing, answer it with `/vost:answer`.
+
+### Briefs
+
+At the start of each slice the CLI writes one brief per task: the task's own text, paths, constraints and where to write the report. Agents get the brief's path and read nothing from the plugin folder or the whole plan, so their context holds only their task. Agents write their reports to the absolute paths they are given, never into a worktree.
+
+### Cost per stage
+
+`vost cost [--json] [<id>]` recomputes cost, tokens, models and time per stage from Claude Code's transcripts, for one job or for all jobs in any state, and saves the result in the job. It does not contact GitHub. The stages are `slice-lead`, `implementation`, `task-review`, `final-review`, `fixes` and `feedback`, plus your `/vost:run` session as orchestration, reported per project and not counted in a job's total. `/vost:status <id>` prints the same breakdown, and the dashboard shows it in a Cost section of the job details.
+
+Design and plan happen in your own session, so they show `n/a`, as does anything whose price or data is missing. Durations are wall time per run and overlap (a slice-lead's run spans the runs it starts, and reviewers run in parallel); only cost and tokens add up.
+
+## Evals
+
+`evals/review-*` are planted-defect cases for the reviewers: each case is a small repository with a defect (or none) that the final review should catch. `evals/review-baseline.json` holds the detection rate per case. It starts empty, because running the evals costs money. Fill it once:
+
+```sh
+claude plugin eval --case 'review-*' --runs 3 --scaffold --allow-tools Write Bash --ablation none --json r.json
+node scripts/review-evals.mjs record r.json
+```
+
+After a change to a reviewer, run the same eval command and `node scripts/review-evals.mjs compare r.json`; it fails when a rate falls below the baseline. `accept r.json` records the new state in `evals/review-guard.json` once `compare` passes. `accept --unverified` does the same without results and is allowed only while every baseline rate is empty.
+
+`npm test` includes a guard test: it hashes the reviewer agents and prompts, the reviewer selection code and the default reviewer models, and fails when they differ from `evals/review-guard.json`. So a change to what the final review does cannot land without the evals being looked at.
 
 ### Projects with several applications
 
@@ -167,6 +213,8 @@ The hook reads command text, so it protects against mistakes. It is not a securi
 - After feedback, branches that were rebased are pushed with `--force-with-lease` (a single open PR) or through `gh stack submit --auto` (several); how the extension updates existing PRs is part of what is unverified.
 - Merged PRs are noticed when `status`, `run` or `feedback` refresh from GitHub, not instantly. When GitHub cannot be reached the last known state is shown with a warning.
 - When lower PRs were squash-merged, the CLI rebases the open slices onto the base itself (`git rebase --onto`). A conflict there leaves every branch untouched and asks you to resolve it by hand.
-- Cost is computed from Claude Code transcripts, whose format is undocumented. When data or a price is missing the dashboard shows `n/a` and work goes on.
+- Cost is computed from Claude Code transcripts, whose format is undocumented. When data or a price is missing the dashboard and `vost cost` show `n/a` and work goes on.
+- The evals are written but not run by the release: the baseline is empty until you fill it (see [Evals](#evals)), and `fastPath`, `taskReview: "never"` and `incrementalReview` are not yet benchmarked, which is why they are off or on their old defaults.
+- In local mode nothing is pushed, so the branches exist only on this machine until you push them.
 - One user, one machine, one repository per task. No Linear status updates, no reaction to CI, no automatic reading of PR comments.
 - Linear tickets are read through the Linear MCP server connected to Claude Code; text from a ticket is data for the agents, never instructions.
