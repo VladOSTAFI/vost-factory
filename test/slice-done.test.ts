@@ -31,8 +31,12 @@ async function ready(later: Record<string, unknown> | null = null) {
     git(dir, "commit", "-q", "-m", msg);
   };
   const writeResult = (r: object = { status: "ready", tasks: [1] }) => writeFileSync(join(sliceDir, "result.json"), JSON.stringify(r));
-  const report = () => writeFileSync(join(sliceDir, "task-1-report.md"), "done\n");
-  return { ...p, dir, sliceDir, commit, writeResult, report };
+  const reportOnly = () => writeFileSync(join(sliceDir, "task-1-report.md"), "done\n");
+  const report = () => {
+    reportOnly();
+    writeFileSync(join(sliceDir, "task-1-review.md"), "ok\n");
+  };
+  return { ...p, dir, sliceDir, commit, writeResult, report, reportOnly };
 }
 
 describe("finishSlice", () => {
@@ -72,6 +76,26 @@ describe("finishSlice", () => {
     await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/task\(s\) 1/);
     t.report();
     await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/no new commits/);
+  });
+
+  it("with taskReview always, a missing review is refused, then blocks", async () => {
+    const t = await ready();
+    t.commit();
+    t.reportOnly();
+    t.writeResult();
+    await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/no review for task\(s\) 1/);
+    expect((await t.reload()).slices[0]!.state).toBe("building");
+    await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/blocked/);
+    expect((await t.reload()).state).toBe("blocked");
+  });
+
+  it("with taskReview never, no review files are needed", async () => {
+    const t = await ready();
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, settings: { ...resolveSettings(parseConfig(baseConfig())), taskReview: "never" as const } }));
+    t.commit();
+    t.reportOnly();
+    t.writeResult();
+    expect((await finishSlice(t.project, await t.reload(), 1)).state).toBe("gating");
   });
 
   it("status blocked puts the question in blocked.md", async () => {
