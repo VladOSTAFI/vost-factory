@@ -7,7 +7,7 @@ import { gateValid } from "./gate.js";
 import { jobDir } from "./job/store.js";
 import type { Project } from "./paths.js";
 import { needsRestack, type RestackMarker } from "./restack.js";
-import { reviewerPrompt } from "./prompts/reviewer.js";
+import { incrementalReviewerPrompt, reviewerPrompt } from "./prompts/reviewer.js";
 import { promptHeader } from "./prompts/stage.js";
 import { openSlices, reviewRound, reviewsDir, selectReviewers, type ReviewerName } from "./reviews.js";
 import { dispatchModel, jobSettings, type Settings } from "./settings.js";
@@ -245,12 +245,15 @@ function buildingAction(env: NextEnv, job: Job, config: Config): Action {
   return sliceAction(env, job, config);
 }
 
+const incrementalOf = (job: Job, name: ReviewerName) => job.reviewers?.find((r) => r.name === name)?.incremental ?? null;
+
 /** One reviewer per action, all at once; when every result file is there, the CLI evaluates them. */
 function reviewActions(env: NextEnv, job: Job, config: Config): Action[] {
   const base = { jobId: job.id };
   if (openSlices(job).length === 0) return [{ ...base, key: `wait:${job.id}`, kind: "waiting", reason: "every slice is merged; the next refresh finishes the job" }];
   const done = env.reviewsDone?.[job.id] ?? [];
-  const todo = selectReviewers(job).filter((n) => !done.includes(n));
+  const carried = (job.reviewers ?? []).filter((r) => r.carried).map((r) => r.name);
+  const todo = selectReviewers(job).filter((n) => !done.includes(n) && !carried.includes(n));
   if (todo.length === 0) return [{ ...base, key: `review-done:${job.id}:${reviewRound(job)}`, kind: "cli", args: ["review-done", job.id] }];
   return todo.map((name) => ({
     ...base,
@@ -258,7 +261,7 @@ function reviewActions(env: NextEnv, job: Job, config: Config): Action[] {
     kind: "agent" as const,
     agent: `vost:${name}`,
     ...modelFor(job, config, REVIEWER_ROLE[name]),
-    prompt: reviewerPrompt(env, job, name),
+    prompt: incrementalOf(job, name) ? incrementalReviewerPrompt(env, job, name, incrementalOf(job, name)!.previousResult, incrementalOf(job, name)!.changes) : reviewerPrompt(env, job, name),
     after: ["review-done", job.id, "--reviewer", name],
   }));
 }

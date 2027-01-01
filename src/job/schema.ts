@@ -77,6 +77,12 @@ export const RunSchema = z.strictObject({
 });
 export type Run = z.output<typeof RunSchema>;
 
+/** What a rerun reviewer gets in an incremental round: its previous result and the slices the fix changed. */
+const IncrementalSchema = z.strictObject({
+  previousResult: z.string(),
+  changes: z.array(z.strictObject({ slice: z.number().int(), from: z.string(), to: z.string() })),
+});
+
 export const JobSchema = z.strictObject({
   schemaVersion: z.literal(1),
   id: z.string().regex(/^\d{3,}-[a-z0-9]+(-[a-z0-9]+)*$/),
@@ -114,7 +120,7 @@ export const JobSchema = z.strictObject({
   runs: z.array(RunSchema).default([]),
   /** Reviewers of the current final review round with the reasons they were chosen. */
   reviewers: z
-    .array(z.strictObject({ name: z.enum(["reviewer-code", "reviewer-security", "reviewer-ui"]), reasons: z.array(z.string()), carried: z.boolean().default(false) }))
+    .array(z.strictObject({ name: z.enum(["reviewer-code", "reviewer-security", "reviewer-ui"]), reasons: z.array(z.string()), carried: z.boolean().default(false), incremental: IncrementalSchema.nullable().default(null) }))
     .nullable()
     .default(null),
   fast: z.boolean().default(false),

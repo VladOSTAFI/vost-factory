@@ -89,7 +89,9 @@ export async function collectReviews(project: Project, job: Job): Promise<Review
   const missing = names.filter((n) => !existsSync(join(dir, `${n}.json`)));
   if (missing.length > 0) return { status: "waiting", missing };
 
+  const carried = new Set((job.reviewers ?? []).filter((r) => r.carried).map((r) => r.name));
   const reviews: Review[] = [];
+  const fresh = new Set<Review>();
   for (const name of names) {
     const result = await readReview(join(dir, `${name}.json`), job);
     if ("problem" in result) {
@@ -110,10 +112,12 @@ export async function collectReviews(project: Project, job: Job): Promise<Review
       return { status: "ask-again", reviewer: name, problem: result.problem };
     }
     reviews.push(result.review);
+    if (!carried.has(name)) fresh.add(result.review);
   }
   const all = reviews.flatMap((r) => r.findings);
   const blocking = all.filter((f) => f.severity !== "minor");
-  const minor = all.filter((f) => f.severity === "minor");
+  // a carried result was logged in the round it came from
+  const minor = reviews.filter((r) => fresh.has(r)).flatMap((r) => r.findings).filter((f) => f.severity === "minor");
   return blocking.length > 0 ? { status: "changes", blocking, minor } : { status: "pass", minor };
 }
 

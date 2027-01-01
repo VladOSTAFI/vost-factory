@@ -73,6 +73,15 @@ export async function stackDiff(project: Project, job: Job): Promise<DiffFacts> 
   return parseDiff(r.stdout);
 }
 
+/** `git diff -U0` between two commits (the top head of the previous review and of this one), per file. */
+export async function fixDiff(project: Project, job: Job, previousTop: string): Promise<DiffFacts> {
+  const to = openSlices(job).at(-1)?.headCommit;
+  if (!to) return { files: [] };
+  const r = await run("git", ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", previousTop, to], { cwd: project.root, timeoutMs: 60_000 });
+  if (r.code !== 0) throw refused(`cannot compute the fix diff (${previousTop.slice(0, 8)}..${to.slice(0, 8)}): ${r.stderr.trim() || "git failed"}`);
+  return parseDiff(r.stdout);
+}
+
 /** Added plus removed lines of the stack (`git diff --numstat`); a binary file counts as 0. */
 export async function stackChangedLines(project: Project, job: Job): Promise<number> {
   const open = openSlices(job);

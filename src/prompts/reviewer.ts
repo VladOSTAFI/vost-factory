@@ -31,3 +31,13 @@ export function reviewerPrompt(env: NextEnv, job: Job, name: ReviewerName): stri
     "Write your result and report only to the absolute paths above, never in the worktree.",
   ].join("\n");
 }
+
+/** The prompt of a reviewer that reruns in an incremental round: the full prompt plus the fix diff and its previous result. */
+export function incrementalReviewerPrompt(env: NextEnv, job: Job, name: ReviewerName, previousResult: string, changes: { slice: number; from: string; to: string }[]): string {
+  return [
+    reviewerPrompt(env, job, name),
+    `Previous result: ${previousResult}`,
+    ...(changes.length > 0 ? changes.map((c) => `Fix diff slice ${c.slice}: ${c.from}..${c.to}`) : ["No slice changed since the previous review."]),
+    "This is a repeat review: first review the fix diff (git diff <from> <to> per slice above) and the findings of your previous result, and check each earlier finding is resolved. Read the rest of the stack only where the fix reaches.",
+  ].join("\n");
+}

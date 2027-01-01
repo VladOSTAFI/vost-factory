@@ -1,3 +1,4 @@
+import { startReview } from "../src/commands/review-start.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -325,5 +326,112 @@ describe("follow-up 5", () => {
     writeFileSync(join(t.project.jobsDir, t.job.id, "pending-protected.json"), JSON.stringify({ slice: 1, commit: "c", changes: [{ path: "a", blobSha: "b" }] }));
     expect(await main(["approve", t.job.id], ctxFor(t.repo))).toBe(0);
     expect(await t.reload()).toMatchObject({ state: "building", approvalBlocked: false });
+  });
+});
+
+describe("incremental repeat reviews", () => {
+  const pass = JSON.stringify({ verdict: "pass", findings: [] });
+  const important = JSON.stringify({ verdict: "changes", findings: [{ slice: 1, severity: "important", file: "a.ts", text: "broken" }] });
+  const minorOnly = JSON.stringify({ verdict: "pass", findings: [{ slice: 1, severity: "minor", file: "a.ts", text: "nit" }] });
+
+  async function commitAndGate(t: Awaited<ReturnType<typeof makeProject>>, files: Record<string, string>) {
+    const dir = worktreePath(t.project, (await t.reload()).slices[0]!);
+    for (const [f, body] of Object.entries(files)) {
+      mkdirSync(join(dir, f, ".."), { recursive: true });
+      writeFileSync(join(dir, f), body);
+    }
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "work");
+    expect((await gate(t.project, await t.reload(), 1)).verdict).toBe("pass");
+  }
+
+  /** Round 1 done with the given results for code, security and ui; then a fix commit and round 2 started. */
+  async function roundTwo(setting: boolean, results: Record<string, string>, fix: Record<string, string>) {
+    const t = await makeProject(baseConfig({ incrementalReview: setting }), 1);
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, slices: j.slices.map((s) => ({ ...s, surfaces: ["security", "ui"] as ("security" | "ui")[] })) }));
+    await prepareSlice(t.project, await t.reload(), 1);
+    await commitAndGate(t, { "src/a.txt": "one\n" });
+    const first = await startReview(t.project, await t.reload());
+    expect(first.reviewers!.map((r) => r.carried)).toEqual([false, false, false]);
+    const dir = reviewsDir(t.project, first, 1);
+    mkdirSync(dir, { recursive: true });
+    for (const [n, body] of Object.entries(results)) writeFileSync(join(dir, `${n}.json`), body);
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, state: "building", round: 1, pendingFixes: [] }));
+    await commitAndGate(t, fix);
+    return { t, first, dir };
+  }
+
+  const all = { "reviewer-code": pass, "reviewer-security": pass, "reviewer-ui": pass };
+  const byName = (j: Awaited<ReturnType<typeof startReview>>, n: string) => j.reviewers!.find((r) => r.name === n)!;
+
+  it("a fix adding res.redirect( reruns reviewer-security; the untouched passing reviewer-ui is carried", async () => {
+    const { t, dir } = await roundTwo(true, all, { "src/a.txt": "two\n", "src/r.ts": "res.redirect(x)\n" });
+    const job = await startReview(t.project, await t.reload());
+    expect(byName(job, "reviewer-security")).toMatchObject({ carried: false, incremental: { previousResult: join(dir, "reviewer-security.json") } });
+    expect(byName(job, "reviewer-security").reasons.join("\n")).toContain("redirect");
+    expect(byName(job, "reviewer-code").carried).toBe(false);
+    expect(byName(job, "reviewer-ui")).toMatchObject({ carried: true, incremental: null });
+    const next = reviewsDir(t.project, job, 2);
+    expect(readFileSync(join(next, "reviewer-ui.json"), "utf8")).toBe(pass);
+    expect(existsSync(join(next, "reviewer-security.json"))).toBe(false);
+    expect(job.reviewedHeads).toEqual({ "1": job.slices[0]!.headCommit });
+
+    const env = { project: t.project, sliceTasks: {}, reviewsDone: { [job.id]: ["reviewer-ui"] }, briefsMissing: {}, conflicts: {}, answers: {}, configHashes: { gate: "", legacy: "" } };
+    const { config } = await loadConfig(t.project);
+    const actions = nextActions([job], config, [], env as never);
+    expect(actions.map((a) => a.key)).toEqual([`review:${job.id}:2:reviewer-code`, `review:${job.id}:2:reviewer-security`]);
+    const prompt = actions[1]!.kind === "agent" ? actions[1]!.prompt : "";
+    expect(prompt).toContain(`Previous result: ${join(dir, "reviewer-security.json")}`);
+    expect(prompt).toMatch(/Fix diff slice 1: [0-9a-f]{40}\.\.[0-9a-f]{40}/);
+    // with every result present, only review-done is left
+    const done = nextActions([job], config, [], { ...env, reviewsDone: { [job.id]: ["reviewer-ui"] } } as never);
+    expect(done.length).toBe(2);
+  });
+
+  it("a reviewer with an important finding reruns", async () => {
+    const { t } = await roundTwo(true, { ...all, "reviewer-ui": important }, { "src/a.txt": "two\n" });
+    const job = await startReview(t.project, await t.reload());
+    expect(byName(job, "reviewer-ui")).toMatchObject({ carried: false });
+    expect(byName(job, "reviewer-ui").incremental).not.toBeNull();
+    expect(byName(job, "reviewer-security").carried).toBe(true);
+  });
+
+  it("minor findings of a carried result are not logged again", async () => {
+    const { t } = await roundTwo(true, { ...all, "reviewer-ui": minorOnly }, { "src/a.txt": "two\n" });
+    const job = await startReview(t.project, await t.reload());
+    expect(byName(job, "reviewer-ui").carried).toBe(true);
+    const next = reviewsDir(t.project, job, 2);
+    writeFileSync(join(next, "reviewer-code.json"), pass);
+    const { collectReviews } = await import("../src/reviews.js");
+    expect(await collectReviews(t.project, job)).toEqual({ status: "pass", minor: [] });
+  });
+
+  it("a reviewer first selected in round 2 gets the full prompt", async () => {
+    const t = await makeProject(baseConfig({ incrementalReview: true }), 1);
+    await prepareSlice(t.project, await t.reload(), 1);
+    await commitAndGate(t, { "src/a.txt": "one\n" });
+    const first = await startReview(t.project, await t.reload());
+    expect(first.reviewers!.map((r) => r.name)).toEqual(["reviewer-code"]);
+    mkdirSync(reviewsDir(t.project, first, 1), { recursive: true });
+    writeFileSync(join(reviewsDir(t.project, first, 1), "reviewer-code.json"), pass);
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, state: "building", round: 1, pendingFixes: [] }));
+    await commitAndGate(t, { "src/r.ts": "res.redirect(x)\n" });
+    const job = await startReview(t.project, await t.reload());
+    expect(byName(job, "reviewer-security")).toMatchObject({ carried: false, incremental: null });
+    expect(byName(job, "reviewer-code").incremental).not.toBeNull();
+  });
+
+  it("round 1 after feedback is full", async () => {
+    const { t } = await roundTwo(true, all, { "src/a.txt": "two\n" });
+    await updateJob(t.project, t.job.id, (j) => ({ ...j, feedbackCycle: 1, round: 0 }));
+    const job = await startReview(t.project, await t.reload());
+    expect(job.reviewers!.every((r) => !r.carried && r.incremental === null)).toBe(true);
+  });
+
+  it("setting off: every reviewer reruns with the full prompt", async () => {
+    const { t } = await roundTwo(false, all, { "src/a.txt": "two\n" });
+    const job = await startReview(t.project, await t.reload());
+    expect(job.reviewers!.every((r) => !r.carried && r.incremental === null)).toBe(true);
+    expect(job.reviewedHeads).not.toBeNull();
   });
 });

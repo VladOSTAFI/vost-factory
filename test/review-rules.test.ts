@@ -129,7 +129,7 @@ describe("review-start chooses the reviewers", () => {
     const security = job.reviewers!.find((r) => r.name === "reviewer-security")!;
     expect(security.reasons.join("\n")).toContain("res.redirect");
     expect(security.reasons).toContain("diff: res.redirect in src/routes/next.ts");
-    expect(job.reviewers![0]).toEqual({ name: "reviewer-code", reasons: ["always"], carried: false });
+    expect(job.reviewers![0]).toEqual({ name: "reviewer-code", reasons: ["always"], carried: false, incremental: null });
     expect(selectReviewers(job)).toEqual(["reviewer-code", "reviewer-security"]);
     const ledger = readFileSync(join(t.project.jobsDir, t.job.id, "ledger.md"), "utf8");
     expect(ledger).toContain("## Review round 1: reviewers");
