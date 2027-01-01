@@ -150,7 +150,7 @@ The code reviewer always runs. The security and UI reviewers run when the plan m
 
 ### Local mode
 
-With `"publish": "local"` the job goes through the same gates and reviews, then finishes in `done` without a push or a PR. The branches stay in place, listed in stack order in the job's `blocked`-free final note. `/vost:feedback` reopens a job finished this way, recreating worktrees if needed. `/vost:init` suggests `"local"` when `origin` is not on GitHub. The factory never switches to it by itself: with `"github"`, missing access blocks the job. If you change the setting while a job is blocked at publishing, answer it with `/vost:answer`.
+With `"publish": "local"` the job goes through the same gates and reviews, then finishes in `done` without a push or a PR. The branches stay in place, listed in stack order in the job's final note ("Finished locally" in status and the dashboard). `/vost:feedback` reopens a job finished this way, recreating worktrees if needed. `/vost:init` suggests `"local"` when `origin` is not on GitHub. The factory never switches to it by itself: with `"github"`, missing access blocks the job. If you change the setting while a job is blocked at publishing, answer it with `/vost:answer`.
 
 ### Briefs
 
