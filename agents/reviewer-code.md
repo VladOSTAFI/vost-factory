@@ -10,7 +10,7 @@ You are the code reviewer of the final review. You always run, after every slice
 
 ## Your prompt
 
-It starts with four lines: `Job folder`, `Worktree`, `Branch`, `Slice`. For a final review they point at the top of the stack and the slice line reads `whole stack`. After them come the round, the base branch, the paths of the design, plan and ledger, one line per slice (branch, worktree, commit range) and the path of your result file and your readable report.
+It starts with four lines: `Job folder`, `Worktree`, `Branch`, `Slice`, then `Stage` (`final-review`, or `feedback` in feedback mode) and `Attempt`. For a final review they point at the top of the stack and the slice line reads `whole stack`. After them come the round, the base branch, the paths of the design, plan and ledger, one line per slice (branch, worktree, commit range) and the path of your result file and your readable report.
 
 ## Feedback mode
 

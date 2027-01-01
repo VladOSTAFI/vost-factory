@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { briefPath, missingBriefs, writeBriefs } from "../src/briefs.js";
+import { briefPath, missingBriefs, sliceTasks, writeBriefs } from "../src/briefs.js";
 import { main } from "../src/cli.js";
 import { jobDir } from "../src/job/store.js";
 import { parseConfig } from "../src/config.js";
@@ -59,5 +59,19 @@ describe("task briefs", () => {
     expect(await prepare(p)).toBe(0);
     expect(existsSync(briefPath(p.project, job, 1, 2))).toBe(true);
     expect(await missingBriefs(p.project, await p.reload(), 1)).toBe(false);
+  });
+
+  it("vost next hands the slice-lead the brief path of every task of the slice", async () => {
+    const p = await project();
+    await prepare(p);
+    const job = await p.reload();
+    expect(await sliceTasks(p.project, job, 1)).toEqual([1, 2]);
+    const out: string[] = [];
+    expect(await main(["next", "--json"], { cwd: p.repo, out: (s) => void out.push(s), err: () => {} })).toBe(0);
+    const [lead] = JSON.parse(out.join("")) as { key: string; prompt: string }[];
+    expect(lead!.key).toBe(`lead:${job.id}:1`);
+    const lines = lead!.prompt.split("\n");
+    const i = lines.indexOf("Briefs:");
+    expect(lines.slice(i + 1, i + 3)).toEqual([`- ${briefPath(p.project, job, 1, 1)}`, `- ${briefPath(p.project, job, 1, 2)}`]);
   });
 });

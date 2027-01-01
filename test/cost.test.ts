@@ -43,7 +43,7 @@ describe("jobCost", () => {
     const cfg = parseConfig(baseConfig({ maxCostUsdPerJob: 0.01 }));
     expect(overBudget(cfg.maxCostUsdPerJob, t.job, null)).toBe(false);
     const queued = { ...t.job, state: "queued" as const };
-    const a = nextActions([queued], cfg, [], { project: t.project, pluginRoot: "/p", costs: { [t.job.id]: null } });
+    const a = nextActions([queued], cfg, [], { project: t.project, costs: { [t.job.id]: null } });
     expect(a[0]).toMatchObject({ kind: "cli", args: ["start", t.job.id] });
   });
 
@@ -79,7 +79,7 @@ describe("budget", () => {
   it("a job over maxCostUsdPerJob gets no action; a granted extra raises the limit", async () => {
     const { project, job } = await makeProject();
     const cfg = parseConfig(baseConfig({ maxCostUsdPerJob: 5 }));
-    const env = { project, pluginRoot: "/p", costs: { [job.id]: 6 } };
+    const env = { project, costs: { [job.id]: 6 } };
     const building = { ...job, state: "building" as const };
     expect(nextActions([building], cfg, [], env)).toEqual([expect.objectContaining({ kind: "waiting", jobId: job.id })]);
     expect(nextActions([{ ...building, costExtraUsd: 5 }], cfg, [], env)[0]).not.toMatchObject({ kind: "waiting" });

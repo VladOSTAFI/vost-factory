@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Config } from "./config.js";
 import { blockJob } from "./job/blocking.js";
 import type { Job } from "./job/schema.js";
 import { jobDir } from "./job/store.js";
@@ -42,8 +41,6 @@ export function selectReviewers(job: Job): ReviewerName[] {
   if (surfaces.has("ui")) names.push("reviewer-ui");
   return names;
 }
-
-export const reviewerModel = (config: Config, name: ReviewerName): string => config.reviewers[name.slice("reviewer-".length) as keyof Config["reviewers"]];
 
 /** Reviewers of the current round that already left a result file. */
 export async function reviewsDone(project: Project, job: Job): Promise<string[]> {

@@ -57,7 +57,7 @@ independently testable deliverable.
 ```markdown
 # [Feature Name] Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use vost:subagent-driven-development to implement each slice task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** The vost factory executes this plan slice by slice, one task at a time, from the briefs it writes for each task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** [One sentence describing what this builds]
 

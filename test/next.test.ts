@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { JobSchema, SliceSchema, type Job } from "../src/job/schema.js";
-import { nextActions, type NextEnv } from "../src/next.js";
+import { conflictPrompt, feedbackPrompt, fixPrompt, nextActions, type NextEnv } from "../src/next.js";
+import { reviewerPrompt } from "../src/prompts/reviewer.js";
 import { baseConfig } from "./factory.js";
 
 const env: NextEnv = {
   project: { root: "/w/app", vostDir: "/w/app/.vost", jobsDir: "/w/app/.vost/jobs", name: "app" },
-  pluginRoot: "/plugin",
 };
 const cfg = (over: Record<string, unknown> = {}) => parseConfig(baseConfig(over));
 
@@ -98,7 +98,8 @@ describe("nextActions", () => {
     expect(lines.slice(0, 4).map((l) => l.split(":")[0])).toEqual(["Job folder", "Worktree", "Branch", "Slice"]);
     expect(lines[1]).toBe("Worktree: /w/.worktrees-app/feature/s1");
     expect(a.prompt).toContain("/w/app/.vost/jobs/001-job/slices/1/gate-2.log");
-    expect(a.prompt).toContain("/plugin/skills/subagent-driven-development");
+    expect(lines[4]).toBe("Stage: slice-lead");
+    expect(lines[5]).toBe("Attempt: 3");
   });
 
   it("a slice that used all its rounds is not started again: slice-done blocks the job", () => {
@@ -206,5 +207,134 @@ describe("fix loop", () => {
     expect(a[0]).toMatchObject({ key: "review:001-job:1:reviewer-ui", agent: "vost:reviewer-ui", model: "sonnet", after: ["review-done", "001-job", "--reviewer", "reviewer-ui"] });
     if (a[0]!.kind === "agent") expect(a[0]!.prompt).toContain("/w/app/.vost/jobs/001-job/reviews/round-1/reviewer-ui.json");
     expect(nextActions([j], cfg(), [], { ...env, reviewsDone: { [j.id]: ["reviewer-code", "reviewer-ui"] } })[0]).toMatchObject({ kind: "cli", args: ["review-done", "001-job"] });
+  });
+});
+
+describe("prompts", () => {
+  const sha = (c: string) => c.repeat(40);
+  const gate = (commit: string, parent: string) => ({ verdict: "pass" as const, commit, parent, configSha256: "c" });
+  const two = () => [
+    slice(1, { state: "passed", parentCommit: sha("0"), headCommit: sha("1"), gate: gate(sha("1"), sha("0")), surfaces: ["security", "ui"] }),
+    slice(2, { state: "passed", parentCommit: sha("1"), headCommit: sha("2"), gate: gate(sha("2"), sha("1")) }),
+  ];
+  const lead = (over: Record<string, unknown> = {}) => slice(1, { state: "building", parentCommit: sha("p"), headCommit: sha("p"), ...over });
+  const withTasks = { ...env, sliceTasks: { "001-job": [3, 4] } };
+  const agentOf = (a: ReturnType<typeof nextActions>[number] | undefined) => {
+    if (a?.kind !== "agent") throw new Error(`expected an agent action, got ${JSON.stringify(a)}`);
+    return a;
+  };
+  const stageOf = (prompt: string) => prompt.split("\n").slice(4, 6);
+
+  it("the slice-lead prompt lists the briefs, the task review mode and the round limit, and no plan, design or plugin path", () => {
+    const a = agentOf(nextActions([job(1, "building", [lead(), slice(2)])], cfg({ maxRounds: 4 }), [], withTasks)[0]);
+    const lines = a.prompt.split("\n");
+    expect(lines.slice(0, 6).map((l) => l.split(":")[0])).toEqual(["Job folder", "Worktree", "Branch", "Slice", "Stage", "Attempt"]);
+    expect(stageOf(a.prompt)).toEqual(["Stage: slice-lead", "Attempt: 1"]);
+    const dir = "/w/app/.vost/jobs/001-job";
+    expect(lines).toContain(`Ledger: ${dir}/ledger.md`);
+    expect(lines.some((l) => l.startsWith(`Slice folder: ${dir}/slices/1`))).toBe(true);
+    const i = lines.indexOf("Briefs:");
+    expect(lines.slice(i + 1, i + 3)).toEqual([`- ${dir}/slices/1/task-3-brief.md`, `- ${dir}/slices/1/task-4-brief.md`]);
+    expect(lines).toContain("Task review: always");
+    expect(lines).toContain(`Result file: ${dir}/slices/1/result.json`);
+    expect(lines).toContain("Maximum fix rounds per task review: 4");
+    expect(a.prompt).toContain("never in the worktree");
+    for (const bad of ["plan.md", "design.md", "skills/", "pluginRoot", "Skill folder", "VOST_SDD_WORKSPACE"]) expect(a.prompt, bad).not.toContain(bad);
+  });
+
+  it("the slice-lead prompt carries the job's frozen task review mode", () => {
+    const j = job(1, "building", [lead(), slice(2)]);
+    expect(agentOf(nextActions([j], cfg({ taskReview: "never" }), [], withTasks)[0]).prompt.split("\n")).toContain("Task review: never");
+    expect(agentOf(nextActions([{ ...j, fast: true }], cfg(), [], withTasks)[0]).prompt.split("\n")).toContain("Task review: never");
+  });
+
+  it("fix and conflict prompts have Stage fixes and the fix round as attempt, and no plan", () => {
+    const j = job(1, "building", two(), { round: 2, pendingFixes: [1] });
+    const fix = fixPrompt(env, j, j.slices[0]!);
+    expect(stageOf(fix)).toEqual(["Stage: fixes", "Attempt: 2"]);
+    expect(fix).not.toContain("plan.md");
+    expect(fix).toContain("design.md");
+    const marker = { slice: 1, worktree: "/w/.worktrees-app/feature/s2", files: ["a.txt"] };
+    expect(stageOf(conflictPrompt(env, j, marker))).toEqual(["Stage: fixes", "Attempt: 2"]);
+    // round 0 (the user's feedback) counts as attempt 1
+    const feedbackFix = { ...j, round: 0, feedbackCycle: 1 };
+    expect(stageOf(fixPrompt(env, feedbackFix, j.slices[0]!))).toEqual(["Stage: fixes", "Attempt: 1"]);
+    expect(stageOf(conflictPrompt(env, feedbackFix, marker))).toEqual(["Stage: fixes", "Attempt: 1"]);
+    expect(conflictPrompt(env, j, marker)).not.toContain("plan.md");
+  });
+
+  it("feedback and reviewer prompts have their stage and attempt", () => {
+    const j = job(1, "reviewing", two(), { round: 1 });
+    expect(stageOf(feedbackPrompt(env, { ...j, feedbackCycle: 1 }))).toEqual(["Stage: feedback", "Attempt: 1"]);
+    expect(stageOf(reviewerPrompt(env, j, "reviewer-security"))).toEqual(["Stage: final-review", "Attempt: 2"]);
+  });
+
+  it("no generated prompt names the plugin folder or a skill", () => {
+    const building = job(1, "building", two(), { round: 1, pendingFixes: [1] });
+    const prompts = [
+      agentOf(nextActions([job(1, "building", [lead(), slice(2)])], cfg(), [], withTasks)[0]).prompt,
+      fixPrompt(env, building, building.slices[0]!),
+      conflictPrompt(env, building, { slice: 1, worktree: "/w/.worktrees-app/feature/s2", files: [] }),
+      feedbackPrompt(env, { ...building, feedbackCycle: 1 }),
+      reviewerPrompt(env, job(1, "reviewing", two()), "reviewer-code"),
+    ];
+    for (const p of prompts) {
+      for (const bad of ["skills/", "pluginRoot", "CLAUDE_PLUGIN_ROOT", "vost:"]) expect(p, bad).not.toContain(bad);
+    }
+  });
+});
+
+describe("models", () => {
+  const sha = (c: string) => c.repeat(40);
+  const gate = (commit: string, parent: string) => ({ verdict: "pass" as const, commit, parent, configSha256: "c" });
+  const two = () => [
+    slice(1, { state: "passed", parentCommit: sha("0"), headCommit: sha("1"), gate: gate(sha("1"), sha("0")), surfaces: ["security", "ui"] }),
+    slice(2, { state: "passed", parentCommit: sha("1"), headCommit: sha("2"), gate: gate(sha("2"), sha("1")) }),
+  ];
+  const lead = slice(1, { state: "building", parentCommit: sha("p"), headCommit: sha("p") });
+  const marker = { slice: 1, worktree: "/w/.worktrees-app/feature/s2", files: ["a.txt"] };
+  /** One agent action of every kind: slice-lead, fix, conflict, feedback and the three reviewers. */
+  const agentActions = (over: Record<string, unknown>) => {
+    const c = cfg(over);
+    const building = job(1, "building", two(), { round: 1, pendingFixes: [1] });
+    return [
+      ...nextActions([job(1, "building", [lead, slice(2)])], c, [], env),
+      ...nextActions([building], c, [], env),
+      ...nextActions([building], c, [], { ...env, conflicts: { [building.id]: marker } }),
+      ...nextActions([{ ...building, pendingFeedback: true, feedbackCycle: 1, round: 0 }], c, [], env),
+      ...nextActions([job(1, "reviewing", two())], c, [], env),
+    ];
+  };
+
+  it("models as a string puts that model on every agent action", () => {
+    const a = agentActions({ models: "haiku" });
+    expect(a.map((x) => x.key)).toEqual(["lead:001-job:1", "fix:001-job:1", "resolve:001-job:1", "feedback:001-job:1", "review:001-job:1:reviewer-code", "review:001-job:1:reviewer-security", "review:001-job:1:reviewer-ui"]);
+    for (const x of a) expect(x, x.key).toMatchObject({ kind: "agent", model: "haiku" });
+  });
+
+  it("each role gets its own model; default leaves the model out", () => {
+    const a = agentActions({ models: { sliceLead: "opus", fixer: "default", reviewerCode: "fable", reviewerSecurity: "haiku", reviewerUi: "default" } });
+    const byKey = Object.fromEntries(a.map((x) => [x.key, x]));
+    expect(byKey["lead:001-job:1"]).toMatchObject({ model: "opus" });
+    expect("model" in byKey["fix:001-job:1"]!).toBe(false);
+    expect("model" in byKey["resolve:001-job:1"]!).toBe(false);
+    expect(byKey["feedback:001-job:1"]).toMatchObject({ model: "fable" });
+    expect(byKey["review:001-job:1:reviewer-code"]).toMatchObject({ model: "fable" });
+    expect(byKey["review:001-job:1:reviewer-security"]).toMatchObject({ model: "haiku" });
+    expect("model" in byKey["review:001-job:1:reviewer-ui"]!).toBe(false);
+  });
+
+  it("with no models key the slice-lead and fixer run on sonnet and reviewers on their reviewers value", () => {
+    const byKey = Object.fromEntries(agentActions({}).map((x) => [x.key, x]));
+    expect(byKey["lead:001-job:1"]).toMatchObject({ model: "sonnet" });
+    expect(byKey["fix:001-job:1"]).toMatchObject({ model: "sonnet" });
+    expect(byKey["review:001-job:1:reviewer-ui"]).toMatchObject({ model: "sonnet" });
+  });
+
+  it("a job's frozen settings win over the config", () => {
+    const c = cfg({ models: "haiku" });
+    const frozen = { taskReview: "always" as const, fastPathMaxLines: 300, incrementalReview: false, models: { sliceLead: "opus", implementer: "sonnet", taskReviewer: "opus", fixer: "sonnet", reviewerCode: "opus", reviewerSecurity: "opus", reviewerUi: "sonnet" } };
+    const a = nextActions([job(1, "building", [lead, slice(2)], { settings: frozen })], c, [], env)[0]!;
+    expect(a).toMatchObject({ model: "opus" });
   });
 });

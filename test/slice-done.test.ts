@@ -126,7 +126,7 @@ describe("finishSlice", () => {
     expect(await main(["answer", t.job.id], ctx)).toBe(0);
     const j = await t.reload();
     expect(j.state).toBe("building");
-    expect(nextActions([{ ...j, state: "building" }], parseConfig(baseConfig({ maxRounds: 1 })), [], { project: t.project, pluginRoot: "/p" })[0]).toMatchObject({ kind: "agent" });
+    expect(nextActions([{ ...j, state: "building" }], parseConfig(baseConfig({ maxRounds: 1 })), [], { project: t.project })[0]).toMatchObject({ kind: "agent" });
     await round();
     await expect(finishSlice(t.project, await t.reload(), 1)).rejects.toThrow(/all 1 rounds/);
     expect((await t.reload()).state).toBe("blocked");

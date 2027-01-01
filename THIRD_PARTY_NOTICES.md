@@ -2,10 +2,14 @@
 
 ## superpowers
 
-Skills under `skills/` (brainstorming, writing-plans, subagent-driven-development,
-test-driven-development, systematic-debugging, verification-before-completion,
-receiving-code-review) are copied and adapted from superpowers 7.1.0
+Skills under `skills/` (brainstorming, writing-plans, test-driven-development,
+systematic-debugging, verification-before-completion, receiving-code-review) are
+copied and adapted from superpowers 7.1.0
 (https://github.com/obra/superpowers, commit 522986dabe61efd8bee711a6ffe30df679cf6195).
+The agent definitions `agents/slice-lead.md`, `agents/implementer.md` and
+`agents/task-reviewer.md` contain text condensed and adapted from that version's
+subagent-driven-development skill (its SKILL.md, prompt templates and references),
+and `agents/implementer.md` from its test-driven-development skill.
 The pinned version and the list of changes are in `UPSTREAM.json`.
 
 MIT License

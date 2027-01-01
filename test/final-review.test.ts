@@ -63,7 +63,7 @@ describe("I2: a final review blocked at maxRounds can be answered", () => {
     expect(readFileSync(docs(t, "blocked.md"), "utf8")).toMatch(/## Answer[^\n]*\n\nfix it with a guard clause\n$/);
     const heading = await currentAnswer(t.project, r.job);
     expect(heading).toMatch(/^## Answer \S+$/);
-    const prompt = fixPrompt({ project: t.project, pluginRoot: "/p", answers: { [t.job.id]: heading! } }, r.job, r.job.slices[1]!);
+    const prompt = fixPrompt({ project: t.project, answers: { [t.job.id]: heading! } }, r.job, r.job.slices[1]!);
     expect(prompt).toContain("blocked.md");
     expect(prompt).toContain(heading!);
 
@@ -87,7 +87,7 @@ describe("I2: a final review blocked at maxRounds can be answered", () => {
     await updateJob(t.project, t.job.id, (j) => ({ ...j, state: "building", round: 1, pendingFixes: [1] }));
     const job = await t.reload();
     expect(await currentAnswer(t.project, job)).toBeNull();
-    const env = { project: t.project, pluginRoot: "/p" };
+    const env = { project: t.project };
     expect(fixPrompt(env, job, job.slices[0]!)).not.toContain("blocked.md");
     expect(conflictPrompt(env, job, { slice: 1, worktree: worktreePath(t.project, job.slices[1]!), files: [] })).not.toContain("blocked.md");
     // vost next passes no answer either
@@ -216,7 +216,7 @@ describe("I4: slices merged outside pr_review", () => {
     expect(s2.parentCommit).toBe(git(t.repo, "rev-parse", "main"));
     expect(git(d2, "log", "--format=%s", "main..HEAD")).toBe("two");
     const { config, sha256, gateSha256 } = await loadConfig(t.project);
-    expect(nextActions([r.job], config, [], { project: t.project, pluginRoot: "/p", configHashes: { gate: gateSha256, legacy: sha256 } })[0]).toMatchObject({ args: ["gate", t.job.id, "2"] });
+    expect(nextActions([r.job], config, [], { project: t.project, configHashes: { gate: gateSha256, legacy: sha256 } })[0]).toMatchObject({ args: ["gate", t.job.id, "2"] });
   });
 
   it("follow-up 1: a dirty worktree postpones the rebase (warning, no block); a later refresh rebases once it is clean", async () => {
@@ -289,7 +289,7 @@ describe("minor fixes", () => {
     expect((await t.reload()).slices[0]!.state).toBe("gating");
     expect(await main(["answer", t.job.id], ctxFor(t.repo, "fixed the env"))).toBe(0);
     const { config } = await loadConfig(t.project);
-    expect(nextActions([await t.reload()], config, [], { project: t.project, pluginRoot: "/p" })[0]).toMatchObject({ args: ["gate", t.job.id, "1"] });
+    expect(nextActions([await t.reload()], config, [], { project: t.project })[0]).toMatchObject({ args: ["gate", t.job.id, "1"] });
   });
 
   it("M2: slice-done removes its failure marker when it blocks", async () => {
@@ -305,7 +305,7 @@ describe("minor fixes", () => {
   it("M4 and M12: the conflict prompt points at the Answer, the fix report path names the feedback cycle", async () => {
     const t = await makeProject();
     const job = { ...(await t.reload()), feedbackCycle: 2, round: 1 };
-    const env = { project: t.project, pluginRoot: "/p" };
+    const env = { project: t.project };
     expect(fixPrompt(env, job, job.slices[0]!)).toContain("fix-feedback-2-round-1-report.md");
     expect(fixPrompt(env, { ...job, feedbackCycle: 0 }, job.slices[0]!)).toContain("fix-round-1-report.md");
     expect(conflictPrompt({ ...env, answers: { [job.id]: "## Answer 2026-12-30T10:00:00.000Z" } }, job, { slice: 1, worktree: worktreePath(t.project, job.slices[1]!), files: ["a"] })).toContain('section "## Answer 2026-12-30T10:00:00.000Z"');

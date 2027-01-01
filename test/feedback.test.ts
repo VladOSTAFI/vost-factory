@@ -37,7 +37,7 @@ async function stacked(slices = 3) {
   return { ...t, dirs, squash };
 }
 
-const env = (t: { project: NextEnv["project"] }): NextEnv => ({ project: t.project, pluginRoot: "/plugin" });
+const env = (t: { project: NextEnv["project"] }): NextEnv => ({ project: t.project });
 
 describe("syncStack", () => {
   it("diverged is returned when sync exits 0 without changes and the chains differ", async () => {

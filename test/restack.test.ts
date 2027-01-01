@@ -220,7 +220,7 @@ describe("gate attempts across restacks", () => {
     expect(s1).toMatchObject({ attempt: 1, state: "building", gateLog: 2 });
     const { nextActions } = await import("../src/next.js");
     const { loadConfig } = await import("../src/config.js");
-    const a = nextActions([await t.reload()], (await loadConfig(t.project)).config, [], { project: t.project, pluginRoot: "/p" });
+    const a = nextActions([await t.reload()], (await loadConfig(t.project)).config, [], { project: t.project });
     expect(a[0]).toMatchObject({ kind: "agent", agent: "vost:slice-lead" });
   });
 });

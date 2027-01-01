@@ -77,14 +77,19 @@ export async function writeBriefs(project: Project, job: Job, n: number, config:
   return paths;
 }
 
-/** True when a brief of slice `n` is missing on disk (a slice prepared before 1.3.0, or a deleted file). */
-export async function missingBriefs(project: Project, job: Job, n: number): Promise<boolean> {
+/** The task numbers of slice `n` in plan order; empty when plan.md cannot be read or has no such slice. */
+export async function sliceTasks(project: Project, job: Job, n: number): Promise<number[]> {
   let plan: ParsedPlan;
   try {
     plan = (await readPlan(project, job)).plan;
   } catch {
-    return false; // nothing prepare could write
+    return [];
   }
-  const spec = plan.slices.find((s) => s.n === n);
-  return spec !== undefined && spec.tasks.some((k) => !existsSync(briefPath(project, job, n, k)));
+  return plan.slices.find((s) => s.n === n)?.tasks ?? [];
+}
+
+/** True when a brief of slice `n` is missing on disk (a slice prepared before 1.3.0, or a deleted file). */
+export async function missingBriefs(project: Project, job: Job, n: number): Promise<boolean> {
+  // no tasks: nothing prepare could write
+  return (await sliceTasks(project, job, n)).some((k) => !existsSync(briefPath(project, job, n, k)));
 }

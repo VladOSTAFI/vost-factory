@@ -107,11 +107,18 @@ describe("skills", () => {
   });
 
   it("M8: every ported skill's description limits it to vost jobs", () => {
-    for (const n of ["brainstorming", "writing-plans", "subagent-driven-development", "test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]) {
+    for (const n of ["brainstorming", "writing-plans", "test-driven-development", "systematic-debugging", "verification-before-completion", "receiving-code-review"]) {
       const d = /^description: (.*)$/m.exec(skills.find((s) => s.n === n)!.text)![1]!;
       expect(d, n).toMatch(/^"?Use inside a vost job/);
       expect(d, n).not.toMatch(/MUST/);
     }
+  });
+
+  it("the slice instructions live in the agent definitions: no skill folder for them, and writing-plans says the factory executes the plan", () => {
+    expect(existsSync(join(dir, "subagent-driven-development"))).toBe(false);
+    const wp = skills.find((s) => s.n === "writing-plans")!.text;
+    expect(wp).not.toContain("subagent-driven-development");
+    expect(wp).toMatch(/factory executes/i);
   });
 
   it("approve continues into run when the plan was approved", () => {
@@ -123,7 +130,6 @@ describe("skills", () => {
       "new",
       "brainstorming",
       "writing-plans",
-      "subagent-driven-development",
       "test-driven-development",
       "systematic-debugging",
       "verification-before-completion",

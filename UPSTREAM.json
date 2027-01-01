@@ -7,10 +7,12 @@
   "skills": {
     "brainstorming": { "changed": true, "notes": "design.md goes in the job folder and is not committed; visual companion removed; ends with vost submit and /vost:approve" },
     "writing-plans": { "changed": true, "notes": "plan.md in the job folder; Slices section and vost-slices block; Depends on line; no execution-method choice; ends with vost submit and /vost:approve" },
-    "subagent-driven-development": { "changed": true, "notes": "one slice only; ledger and scratch files in the job folder (VOST_SDD_WORKSPACE); no worktree setup, whole-branch review or finishing step" },
     "test-driven-development": { "changed": false, "notes": "superpowers: references replaced with vost:" },
     "systematic-debugging": { "changed": false, "notes": "superpowers: references replaced with vost:" },
     "verification-before-completion": { "changed": false },
     "receiving-code-review": { "changed": false }
+  },
+  "agents": {
+    "subagent-driven-development": { "into": ["agents/slice-lead.md", "agents/implementer.md", "agents/task-reviewer.md"], "notes": "condensed into the three agent definitions; the skill folder is gone (1.3.0). One slice only; the CLI writes the task briefs; review packages from plain git diff; fix-loop cap from the prompt; no worktree setup, whole-branch review or finishing step" }
   }
 }

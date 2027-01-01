@@ -1,5 +1,3 @@
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Command } from "../cli.js";
 import { loadConfig } from "../config.js";
 import { jobCosts, overBudget } from "../cost.js";
@@ -10,16 +8,10 @@ import { listJobs, updateJob } from "../job/store.js";
 import { nextActions, type NextEnv } from "../next.js";
 import { readRestackMarker } from "../restack.js";
 import { currentAnswer } from "../job/answers.js";
-import { missingBriefs } from "../briefs.js";
+import { missingBriefs, sliceTasks } from "../briefs.js";
 import { reviewsDone } from "../reviews.js";
 import { findProject, type Project } from "../paths.js";
 import { refreshJobs } from "../refresh.js";
-
-/** The plugin folder: the bundle is dist/vost.mjs, one level below it. */
-function pluginRoot(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  return here.endsWith(join("src", "commands")) ? join(here, "..", "..") : join(here, "..");
-}
 
 const BLOCKABLE = ["queued", "building", "reviewing", "publishing"];
 const COSTED = ["queued", "building", "reviewing", "publishing", "pr_review", "blocked"];
@@ -78,7 +70,7 @@ export const nextCommand: Command = {
     let jobs = await refreshJobs(project, await listJobs(project, warn), warn, {}, (j) => !busy(j.id));
     const costs = await refreshCosts(project, jobs, config.maxCostUsdPerJob);
     if (costs.blockedAny) jobs = await listJobs(project);
-    const env: NextEnv = { project, pluginRoot: pluginRoot(), reviewsDone: {}, briefsMissing: {}, conflicts: {}, answers: {}, costs: costs.byJob, configHashes: { gate: gateSha256, legacy: sha256 } };
+    const env: NextEnv = { project, sliceTasks: {}, reviewsDone: {}, briefsMissing: {}, conflicts: {}, answers: {}, costs: costs.byJob, configHashes: { gate: gateSha256, legacy: sha256 } };
     for (const j of jobs) {
       // a job whose files cannot be read is skipped with a warning; the other jobs go on
       try {
@@ -87,7 +79,10 @@ export const nextCommand: Command = {
           const answer = await currentAnswer(project, j);
           if (answer) env.answers![j.id] = answer;
           const building = j.slices.find((s) => s.state === "building" && s.parentCommit !== null);
-          if (building) env.briefsMissing![j.id] = await missingBriefs(project, j, building.n);
+          if (building) {
+            env.sliceTasks![j.id] = await sliceTasks(project, j, building.n);
+            env.briefsMissing![j.id] = await missingBriefs(project, j, building.n);
+          }
           const marker = await readRestackMarker(project, j.id);
           if (marker) env.conflicts![j.id] = marker;
         }

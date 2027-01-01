@@ -8,7 +8,8 @@ import { startReview } from "../src/commands/review-start.js";
 import { finishFeedback } from "../src/feedback.js";
 import { gate } from "../src/gate.js";
 import { jobDir, updateJob } from "../src/job/store.js";
-import { feedbackPrompt, fixPrompt, nextActions, reviewerPrompt } from "../src/next.js";
+import { feedbackPrompt, fixPrompt, nextActions } from "../src/next.js";
+import { reviewerPrompt } from "../src/prompts/reviewer.js";
 import { parseConfig } from "../src/config.js";
 import { reviewsDir } from "../src/reviews.js";
 import { dirtyEntries, moveMisplacedReports } from "../src/worktreeClean.js";
@@ -222,7 +223,7 @@ describe("prompts and actions", () => {
   it("reviewer actions carry the --reviewer after step and every reviewer, fix and feedback prompt says never in the worktree", async () => {
     const t = await withWorktrees("reviewing", 2, ["ui", "security"]);
     const job = await t.reload();
-    const env = { project: t.project, pluginRoot: "/p" };
+    const env = { project: t.project };
     const actions = nextActions([job], parseConfig(baseConfig()), [], env);
     expect(actions.map((a) => (a as { after?: string[] }).after)).toEqual([
       ["review-done", job.id, "--reviewer", "reviewer-code"],
